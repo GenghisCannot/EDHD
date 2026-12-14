@@ -8,6 +8,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react'
+import { useDisplayPrefs } from '../hooks/useDisplayPrefs'
 import { classifyPrimaryType } from '../lib/cardClassifier'
 import { buildSharedLookupForDeck, getDeckCardCounts } from '../lib/sharedCards'
 import type { Deck, DeckCard, NormalizedScryfallCard } from '../types/deck'
@@ -48,6 +49,7 @@ export function DeckDetail({
   onShowToast,
 }: DeckDetailProps) {
   const [mode, setMode] = useState<DeckDetailMode>(initialMode)
+  const { viewMode, setViewMode, sortMode, setSortMode } = useDisplayPrefs()
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(deck.name)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -224,6 +226,17 @@ export function DeckDetail({
     onShowToast('Reset all stocktake counts to 0', () => onSaveImmediate(prevDeck))
   }
 
+  const handleMarkAllStocktaked = () => {
+    const prevDeck = deck
+    const nowIso = new Date().toISOString()
+    onSaveImmediate({
+      ...deck,
+      cards: deck.cards.map((c) => ({ ...c, checkedCount: c.quantity })),
+      lastStocktakedAt: nowIso,
+    })
+    onShowToast(`Marked all ${counts.total} cards as stocktaked`, () => onSaveImmediate(prevDeck))
+  }
+
   const handleCompleteStocktake = () => {
     onSaveImmediate({
       ...deck,
@@ -397,8 +410,13 @@ export function DeckDetail({
         <StocktakeView
           deck={deck}
           allDecks={allDecks}
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          sortMode={sortMode}
+          onChangeSortMode={setSortMode}
           onUpdateCardChecked={handleUpdateCardChecked}
           onResetAllCounts={handleResetAllCounts}
+          onMarkAllStocktaked={handleMarkAllStocktaked}
           onCompleteStocktake={handleCompleteStocktake}
           onSelectCard={(card) => setSelectedCardId(card.id)}
           onPullFromOtherDeck={(fromDeckId, fromCardId, toCardId, cardName, fromDeckName) => {
@@ -424,6 +442,10 @@ export function DeckDetail({
         <CardListView
           deck={deck}
           allDecks={allDecks}
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          sortMode={sortMode}
+          onChangeSortMode={setSortMode}
           onAddCard={handleAddCard}
           onSelectCard={(card) => setSelectedCardId(card.id)}
         />
