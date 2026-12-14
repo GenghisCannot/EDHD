@@ -545,7 +545,7 @@ export function StocktakeView({
   return (
     <div className="space-y-4">
       {/* Hand-Ruled Ledger Header Bar */}
-      <div className="vellum-sheet relative sticky top-[62px] z-20 rounded-[3px] p-4 sm:top-[68px]">
+      <div className="vellum-sheet relative z-20 rounded-[3px] p-4 sm:sticky sm:top-[68px]">
         <div
           aria-hidden="true"
           className="tape-strip pointer-events-none absolute right-8 top-0 hidden h-3.5 w-16 -translate-y-1.5 rotate-2 sm:block"
