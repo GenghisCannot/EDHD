@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -15,8 +15,27 @@ import type { Deck, DeckCard, NormalizedScryfallCard } from '../types/deck'
 import { CardListView } from './CardListView'
 import { CardPreviewModal } from './CardPreviewModal'
 import { StocktakeView } from './StocktakeView'
+import type { ToastAction } from './UndoToast'
 
 export type DeckDetailMode = 'list' | 'stocktake'
+
+type StocktakeUndoEntry = {
+  cardId: string
+  cardName: string
+  imageUri: string
+  quantity: number
+  previousChecked: number
+  nextChecked: number
+}
+
+type ShowToastFn = (
+  message: string,
+  options?: {
+    onUndo?: () => void
+    thumbnailUri?: string
+    cardName?: string
+  },
+) => void
 
 type DeckDetailProps = {
   deck: Deck
@@ -27,14 +46,17 @@ type DeckDetailProps = {
   onSaveDebounced: (deck: Deck) => void
   onDeleteDeck: (deckId: string) => void
   onOpenImportIntoDeck: () => void
+  onOpenCannibalize: (deck: Deck) => void
   onTransferCopy: (params: {
     fromDeckId: string
     fromCardId: string
     toDeckId: string
     toCardId: string
   }) => boolean
-  onShowToast: (message: string, onUndo?: () => void) => void
+  onShowToast: ShowToastFn
 }
+
+export type { ToastAction }
 
 export function DeckDetail({
   deck,
@@ -45,6 +67,7 @@ export function DeckDetail({
   onSaveDebounced,
   onDeleteDeck,
   onOpenImportIntoDeck,
+  onOpenCannibalize,
   onTransferCopy,
   onShowToast,
 }: DeckDetailProps) {
@@ -54,6 +77,15 @@ export function DeckDetail({
   const [draftName, setDraftName] = useState(deck.name)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
+  const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null)
+
+  const undoStackRef = useRef<StocktakeUndoEntry[]>([])
+  const deckRef = useRef<Deck>(deck)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    deckRef.current = deck
+  }, [deck])
 
   const counts = useMemo(() => getDeckCardCounts(deck), [deck])
   const sharedLookup = useMemo(
@@ -66,6 +98,60 @@ export function DeckDetail({
     [deck.cards, selectedCardId],
   )
 
+  const focusAndPulseCard = useCallback((cardId: string) => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current)
+    }
+    setHighlightedCardId(cardId)
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`)
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    })
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedCardId((cur) => (cur === cardId ? null : cur))
+    }, 2800)
+  }, [])
+
+  const applyUndoEntry = useCallback(
+    (entry: StocktakeUndoEntry) => {
+      const currentDeck = deckRef.current
+      const nextCards = currentDeck.cards.map((c) =>
+        c.id === entry.cardId ? { ...c, checkedCount: entry.previousChecked } : c,
+      )
+      onSaveDebounced({ ...currentDeck, cards: nextCards })
+      focusAndPulseCard(entry.cardId)
+
+      const deltaText = `Undid: ${entry.cardName} ${entry.nextChecked}/${entry.quantity} → ${entry.previousChecked}/${entry.quantity}`
+      onShowToast(deltaText, {
+        thumbnailUri: entry.imageUri,
+        cardName: entry.cardName,
+      })
+    },
+    [focusAndPulseCard, onSaveDebounced, onShowToast],
+  )
+
+  // Global Ctrl+Z / Cmd+Z shortcut while in Stocktake mode
+  useEffect(() => {
+    if (mode !== 'stocktake') return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const target = e.target as HTMLElement | null
+        const tag = target?.tagName
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return
+        }
+        const entry = undoStackRef.current.pop()
+        if (!entry) return
+        e.preventDefault()
+        applyUndoEntry(entry)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [mode, applyUndoEntry])
+
   const handleRenameSubmit = () => {
     const trimmed = draftName.trim()
     setEditingName(false)
@@ -76,11 +162,15 @@ export function DeckDetail({
     onSaveImmediate({ ...deck, name: trimmed })
   }
 
-  const handleToggleStatus = () => {
-    onSaveImmediate({
-      ...deck,
-      status: deck.status === 'active' ? 'inactive' : 'active',
-    })
+  const handleStatusClick = () => {
+    if (deck.status === 'inactive') {
+      onOpenCannibalize(deck)
+    } else {
+      onSaveImmediate({ ...deck, status: 'inactive' })
+      onShowToast(`Shelved ${deck.name} as Inactive`, {
+        onUndo: () => onSaveImmediate(deck),
+      })
+    }
   }
 
   const handleAddCard = (card: NormalizedScryfallCard) => {
@@ -90,7 +180,10 @@ export function DeckDetail({
         c.id === existing.id ? { ...c, quantity: c.quantity + 1 } : c,
       )
       onSaveImmediate({ ...deck, cards: updatedCards })
-      onShowToast(`Increased ${card.name} to ${existing.quantity + 1}×`)
+      onShowToast(`Increased ${card.name} to ${existing.quantity + 1}×`, {
+        thumbnailUri: card.imageUri,
+        cardName: card.name,
+      })
       return
     }
 
@@ -114,7 +207,10 @@ export function DeckDetail({
       ...deck,
       cards: [...deck.cards, newCard],
     })
-    onShowToast(`Added ${card.name}`)
+    onShowToast(`Added ${card.name}`, {
+      thumbnailUri: card.imageUri,
+      cardName: card.name,
+    })
   }
 
   const handleToggleCommander = (cardId: string) => {
@@ -172,7 +268,10 @@ export function DeckDetail({
       return next
     })
     onSaveImmediate({ ...deck, cards: nextCards })
-    onShowToast(`Updated printing to ${printing.setCode.toUpperCase()} #${printing.collectorNumber}`)
+    onShowToast(
+      `Updated printing to ${printing.setCode.toUpperCase()} #${printing.collectorNumber}`,
+      { thumbnailUri: printing.imageUri, cardName: printing.name },
+    )
   }
 
   const handleRemoveCard = (cardId: string) => {
@@ -184,7 +283,11 @@ export function DeckDetail({
       commanderIds: deck.commanderIds.filter((id) => id !== cardId),
       cards: deck.cards.filter((c) => c.id !== cardId),
     })
-    onShowToast(`Removed ${removed.name}`, () => onSaveImmediate(prevDeck))
+    onShowToast(`Removed ${removed.name}`, {
+      thumbnailUri: removed.imageUri,
+      cardName: removed.name,
+      onUndo: () => onSaveImmediate(prevDeck),
+    })
   }
 
   const handleUpdateCardChecked = (
@@ -195,35 +298,46 @@ export function DeckDetail({
     const target = deck.cards.find((c) => c.id === cardId)
     if (!target) return
 
+    const entry: StocktakeUndoEntry = {
+      cardId,
+      cardName: target.name,
+      imageUri: target.imageUri,
+      quantity: target.quantity,
+      previousChecked,
+      nextChecked,
+    }
+    undoStackRef.current.push(entry)
+    if (undoStackRef.current.length > 50) {
+      undoStackRef.current.shift()
+    }
+
     const nextCards = deck.cards.map((c) =>
       c.id === cardId ? { ...c, checkedCount: nextChecked } : c,
     )
     onSaveDebounced({ ...deck, cards: nextCards })
 
-    const actionText =
-      target.quantity === 1
-        ? nextChecked === 1
-          ? `Checked ${target.name}`
-          : `Unchecked ${target.name}`
-        : `${target.name}: ${nextChecked}/${target.quantity}`
-
-    onShowToast(actionText, () => {
-      onSaveDebounced({
-        ...deck,
-        cards: deck.cards.map((c) =>
-          c.id === cardId ? { ...c, checkedCount: previousChecked } : c,
-        ),
-      })
+    const actionText = `${target.name} ${previousChecked}/${target.quantity} → ${nextChecked}/${target.quantity}`
+    onShowToast(actionText, {
+      thumbnailUri: target.imageUri,
+      cardName: target.name,
+      onUndo: () => {
+        const idx = undoStackRef.current.lastIndexOf(entry)
+        if (idx >= 0) undoStackRef.current.splice(idx, 1)
+        applyUndoEntry(entry)
+      },
     })
   }
 
   const handleResetAllCounts = () => {
     const prevDeck = deck
+    undoStackRef.current = []
     onSaveImmediate({
       ...deck,
       cards: deck.cards.map((c) => ({ ...c, checkedCount: 0 })),
     })
-    onShowToast('Reset all stocktake counts to 0', () => onSaveImmediate(prevDeck))
+    onShowToast('Reset all stocktake counts to 0', {
+      onUndo: () => onSaveImmediate(prevDeck),
+    })
   }
 
   const handleMarkAllStocktaked = () => {
@@ -234,7 +348,9 @@ export function DeckDetail({
       cards: deck.cards.map((c) => ({ ...c, checkedCount: c.quantity })),
       lastStocktakedAt: nowIso,
     })
-    onShowToast(`Marked all ${counts.total} cards as stocktaked`, () => onSaveImmediate(prevDeck))
+    onShowToast(`Stamped all ${counts.total} cards as stocktaked`, {
+      onUndo: () => onSaveImmediate(prevDeck),
+    })
   }
 
   const handleCompleteStocktake = () => {
@@ -244,22 +360,24 @@ export function DeckDetail({
     })
     onShowToast(
       counts.missing === 0
-        ? `Stocktake saved — all ${counts.total} cards verified!`
-        : `Stocktake saved (${counts.checked}/${counts.total} present, ${counts.missing} missing)`,
+        ? `Stocktake stamped — all ${counts.total} cards verified!`
+        : `Stocktake stamped (${counts.checked}/${counts.total} tallied, ${counts.missing} missing)`,
     )
   }
 
+  const isInactive = deck.status === 'inactive'
+
   return (
     <div className="space-y-5">
-      {/* Top Deck Bar */}
-      <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Archivist Deck Folio Header */}
+      <div className="flex flex-col gap-3 border-b-2 border-[#241C14] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-start gap-3">
           <button
             id="back-to-decks-btn"
             type="button"
             onClick={onBack}
-            aria-label="Back to decks"
-            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#181a1e] text-[#c3bfb6] transition-colors hover:bg-[#22252b] hover:text-white"
+            aria-label="Back to Deck Folio"
+            className="paper-btn paper-btn-manila mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px]"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -279,11 +397,11 @@ export function DeckDetail({
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
                   onBlur={handleRenameSubmit}
-                  className="rounded-lg border border-amber-500/50 bg-[#14161a] px-2.5 py-1 text-lg font-semibold text-[#ece9e2] focus:outline-none"
+                  className="ruled-input font-display text-2xl text-[#241C14]"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-amber-500/20 p-1.5 text-amber-300"
+                  className="paper-btn paper-btn-botanical rounded-[2px] p-1.5"
                   aria-label="Save deck name"
                 >
                   <Check className="h-4 w-4" />
@@ -291,7 +409,7 @@ export function DeckDetail({
               </form>
             ) : (
               <div className="flex items-center gap-2">
-                <h1 className="truncate font-serif text-2xl tracking-tight text-[#ece9e2] sm:text-3xl">
+                <h1 className="font-display truncate text-3xl tracking-tight text-[#241C14] sm:text-4xl">
                   {deck.name}
                 </h1>
                 <button
@@ -301,32 +419,28 @@ export function DeckDetail({
                     setEditingName(true)
                   }}
                   aria-label="Rename deck"
-                  className="rounded p-1 text-[#6c6962] hover:bg-white/[0.06] hover:text-[#ece9e2]"
+                  className="rounded p-1 text-[#6B5A48] hover:bg-[#DFCFAF] hover:text-[#241C14]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
 
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#9e9a90]">
-              <span className="font-mono tabular-nums text-[#d4d0c7]">
-                {counts.total} cards
-              </span>
+            <div className="mt-1 flex flex-wrap items-center gap-2 font-typewriter text-xs text-[#6B5A48]">
+              <span className="font-bold tabular-nums text-[#241C14]">{counts.total} CARDS</span>
               <span>·</span>
-              <span className="font-mono tabular-nums">
-                {counts.checked}/{counts.total} checked
+              <span className="tabular-nums">
+                {counts.checked}/{counts.total} TALLIED
               </span>
               <span>·</span>
               <button
                 type="button"
-                onClick={handleToggleStatus}
-                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                  deck.status === 'active'
-                    ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'bg-white/[0.07] text-[#9e9a90] hover:bg-white/[0.12]'
+                onClick={handleStatusClick}
+                className={`px-2 py-0.5 text-[10px] font-bold transition-transform hover:scale-[1.03] ${
+                  isInactive ? 'rubber-stamp-cobalt' : 'rubber-stamp-crimson'
                 }`}
               >
-                {deck.status === 'active' ? 'Active' : 'Inactive'}
+                {isInactive ? 'INACTIVE · ACTIVATE' : 'ACTIVE'}
               </button>
             </div>
           </div>
@@ -334,15 +448,15 @@ export function DeckDetail({
 
         {/* Mode Switcher & Deck Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-white/[0.09] bg-[#181a1e] p-1">
+          <div className="inline-flex items-center gap-1">
             <button
               id="mode-list-btn"
               type="button"
               onClick={() => setMode('list')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-bold ${
                 mode === 'list'
-                  ? 'bg-[#282c34] text-[#ece9e2]'
-                  : 'text-[#9e9a90] hover:text-[#ece9e2]'
+                  ? 'bg-[#241C14] text-[#F5EEDB] shadow-[2px_3px_0_#9B2226]'
+                  : 'paper-btn-manila text-[#241C14]'
               }`}
             >
               <List className="h-3.5 w-3.5" />
@@ -352,10 +466,10 @@ export function DeckDetail({
               id="mode-stocktake-btn"
               type="button"
               onClick={() => setMode('stocktake')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-bold ${
                 mode === 'stocktake'
-                  ? 'bg-[#d99a3c] text-[#111214]'
-                  : 'text-[#9e9a90] hover:text-[#ece9e2]'
+                  ? 'paper-btn-crimson'
+                  : 'paper-btn-manila text-[#241C14]'
               }`}
             >
               <ClipboardCheck className="h-3.5 w-3.5" />
@@ -366,29 +480,29 @@ export function DeckDetail({
           <button
             type="button"
             onClick={onOpenImportIntoDeck}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181a1e] px-3 py-2 text-xs font-medium text-[#d4d0c7] hover:bg-[#22252b]"
+            className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-bold"
           >
-            <FilePlus2 className="h-3.5 w-3.5 text-[#9e9a90]" />
+            <FilePlus2 className="h-3.5 w-3.5 text-[#6B5A48]" />
             Import List
           </button>
 
           {confirmDelete ? (
-            <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2.5 py-1.5 text-xs">
-              <span className="text-rose-200">Delete deck?</span>
+            <div className="flex items-center gap-1.5 rounded-[2px] border border-[#9B2226] bg-[#DFCFAF] px-2.5 py-1 text-xs">
+              <span className="font-typewriter font-bold text-[#9B2226]">Discard?</span>
               <button
                 id="confirm-delete-deck-btn"
                 type="button"
                 onClick={() => onDeleteDeck(deck.id)}
-                className="rounded bg-rose-500 px-2 py-0.5 font-semibold text-white hover:bg-rose-400"
+                className="paper-btn paper-btn-crimson rounded-[2px] px-2 py-0.5 text-[11px] font-bold"
               >
                 Delete
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="rounded px-1.5 py-0.5 text-[#c3bfb6] hover:bg-white/10"
+                className="paper-btn rounded-[2px] px-1.5 py-0.5 text-[11px] font-bold"
               >
-                Cancel
+                No
               </button>
             </div>
           ) : (
@@ -397,7 +511,7 @@ export function DeckDetail({
               onClick={() => setConfirmDelete(true)}
               aria-label="Delete deck"
               title="Delete deck"
-              className="rounded-lg border border-white/[0.08] bg-[#181a1e] p-2 text-[#9e9a90] transition-colors hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-300"
+              className="paper-btn paper-btn-manila rounded-[2px] p-2 text-[#6B5A48] hover:text-[#9B2226]"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -414,6 +528,7 @@ export function DeckDetail({
           onChangeViewMode={setViewMode}
           sortMode={sortMode}
           onChangeSortMode={setSortMode}
+          highlightedCardId={highlightedCardId}
           onUpdateCardChecked={handleUpdateCardChecked}
           onResetAllCounts={handleResetAllCounts}
           onMarkAllStocktaked={handleMarkAllStocktaked}
@@ -427,13 +542,18 @@ export function DeckDetail({
               toCardId,
             })
             if (ok) {
-              onShowToast(`Pulled ${cardName} from ${fromDeckName}`, () => {
-                onTransferCopy({
-                  fromDeckId: deck.id,
-                  fromCardId: toCardId,
-                  toDeckId: fromDeckId,
-                  toCardId: fromCardId,
-                })
+              const targetCard = deck.cards.find((c) => c.id === toCardId)
+              onShowToast(`Pulled ${cardName} from ${fromDeckName}`, {
+                thumbnailUri: targetCard?.imageUri,
+                cardName,
+                onUndo: () => {
+                  onTransferCopy({
+                    fromDeckId: deck.id,
+                    fromCardId: toCardId,
+                    toDeckId: fromDeckId,
+                    toCardId: fromCardId,
+                  })
+                },
               })
             }
           }}
@@ -473,13 +593,17 @@ export function DeckDetail({
             })
             if (ok) {
               const sourceName = allDecks.find((d) => d.id === fromDeckId)?.name ?? 'other deck'
-              onShowToast(`Moved ${selectedCard.name} from ${sourceName} → ${deck.name}`, () => {
-                onTransferCopy({
-                  fromDeckId: deck.id,
-                  fromCardId: selectedCard.id,
-                  toDeckId: fromDeckId,
-                  toCardId: fromCardId,
-                })
+              onShowToast(`Moved ${selectedCard.name}: ${sourceName} → ${deck.name}`, {
+                thumbnailUri: selectedCard.imageUri,
+                cardName: selectedCard.name,
+                onUndo: () => {
+                  onTransferCopy({
+                    fromDeckId: deck.id,
+                    fromCardId: selectedCard.id,
+                    toDeckId: fromDeckId,
+                    toCardId: fromCardId,
+                  })
+                },
               })
             }
           }}
@@ -492,13 +616,17 @@ export function DeckDetail({
             })
             if (ok) {
               const targetName = allDecks.find((d) => d.id === toDeckId)?.name ?? 'other deck'
-              onShowToast(`Moved ${selectedCard.name} from ${deck.name} → ${targetName}`, () => {
-                onTransferCopy({
-                  fromDeckId: toDeckId,
-                  fromCardId: toCardId,
-                  toDeckId: deck.id,
-                  toCardId: selectedCard.id,
-                })
+              onShowToast(`Moved ${selectedCard.name}: ${deck.name} → ${targetName}`, {
+                thumbnailUri: selectedCard.imageUri,
+                cardName: selectedCard.name,
+                onUndo: () => {
+                  onTransferCopy({
+                    fromDeckId: toDeckId,
+                    fromCardId: toCardId,
+                    toDeckId: deck.id,
+                    toCardId: selectedCard.id,
+                  })
+                },
               })
             }
           }}

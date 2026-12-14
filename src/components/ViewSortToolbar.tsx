@@ -18,11 +18,11 @@ export function ViewSortToolbar({
 }: ViewSortToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {/* Display View Switcher: Large Cards | Small Cards | List */}
+      {/* Cut-out Display View Switcher: Large Cards | Small Cards | List */}
       <div
         role="group"
         aria-label="Card display layout"
-        className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#131518] p-1"
+        className="inline-flex items-center gap-1"
       >
         <button
           id={`${idPrefix}-view-large`}
@@ -30,10 +30,10 @@ export function ViewSortToolbar({
           aria-pressed={viewMode === 'large'}
           title="Large Cards"
           onClick={() => onChangeViewMode('large')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
             viewMode === 'large'
-              ? 'bg-[#262a31] text-[#ece9e2] shadow-sm'
-              : 'text-[#9e9a90] hover:text-[#ece9e2]'
+              ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+              : 'paper-btn-manila text-[#241C14]'
           }`}
         >
           <Grid2x2 className="h-3.5 w-3.5" />
@@ -46,10 +46,10 @@ export function ViewSortToolbar({
           aria-pressed={viewMode === 'small'}
           title="Small Cards"
           onClick={() => onChangeViewMode('small')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
             viewMode === 'small'
-              ? 'bg-[#262a31] text-[#ece9e2] shadow-sm'
-              : 'text-[#9e9a90] hover:text-[#ece9e2]'
+              ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+              : 'paper-btn-manila text-[#241C14]'
           }`}
         >
           <Grid3x3 className="h-3.5 w-3.5" />
@@ -62,10 +62,10 @@ export function ViewSortToolbar({
           aria-pressed={viewMode === 'list'}
           title="List"
           onClick={() => onChangeViewMode('list')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
             viewMode === 'list'
-              ? 'bg-[#262a31] text-[#ece9e2] shadow-sm'
-              : 'text-[#9e9a90] hover:text-[#ece9e2]'
+              ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+              : 'paper-btn-manila text-[#241C14]'
           }`}
         >
           <List className="h-3.5 w-3.5" />
@@ -73,11 +73,11 @@ export function ViewSortToolbar({
         </button>
       </div>
 
-      {/* Sort / Grouping Switcher: By Type | A–Z */}
+      {/* Cut-out Sort / Grouping Switcher: By Type | A–Z */}
       <div
         role="group"
         aria-label="Card sort and grouping"
-        className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#131518] p-1"
+        className="inline-flex items-center gap-1"
       >
         <button
           id={`${idPrefix}-sort-type`}
@@ -85,10 +85,10 @@ export function ViewSortToolbar({
           aria-pressed={sortMode === 'type'}
           title="Group by card type"
           onClick={() => onChangeSortMode('type')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`paper-btn inline-flex items-center gap-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
             sortMode === 'type'
-              ? 'bg-[#262a31] text-[#ece9e2] shadow-sm'
-              : 'text-[#9e9a90] hover:text-[#ece9e2]'
+              ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+              : 'paper-btn-manila text-[#241C14]'
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
@@ -101,10 +101,10 @@ export function ViewSortToolbar({
           aria-pressed={sortMode === 'alpha'}
           title="Flat alphabetical sort (A–Z)"
           onClick={() => onChangeSortMode('alpha')}
-          className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+          className={`paper-btn inline-flex items-center gap-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
             sortMode === 'alpha'
-              ? 'bg-[#262a31] text-[#ece9e2] shadow-sm'
-              : 'text-[#9e9a90] hover:text-[#ece9e2]'
+              ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+              : 'paper-btn-manila text-[#241C14]'
           }`}
         >
           <ArrowDownAZ className="h-3.5 w-3.5" />

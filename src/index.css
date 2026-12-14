@@ -1,36 +1,37 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Instrument Serif", Georgia, serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "IM Fell English", Georgia, serif;
+  --font-serif: "EB Garamond", Georgia, serif;
+  --font-sans: "EB Garamond", Georgia, serif;
+  --font-mono: "Courier Prime", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #111214;
-  --color-surface: #181a1e;
-  --color-surface-raised: #202329;
-  --color-surface-hover: #272b33;
-  --color-ink: #ece9e2;
-  --color-ink-muted: #9e9a90;
-  --color-ink-faint: #6c6962;
-  --color-brass: #d99a3c;
-  --color-brass-bright: #eab762;
-  --color-sage: #3ea374;
-  --color-rust: #d46256;
+  --color-parchment: #E6DAC3;
+  --color-vellum: #F5EEDB;
+  --color-manila: #DFCFAF;
+  --color-ink: #241C14;
+  --color-archival: #6B5A48;
+  --color-crimson: #9B2226;
+  --color-botanical: #2D5A27;
+  --color-cobalt: #1D3E6E;
 }
 
 @layer base {
   html {
-    background-color: var(--color-canvas);
-    color: var(--color-ink);
-    font-family: var(--font-sans);
+    background-color: #E6DAC3;
+    color: #241C14;
+    font-family: var(--font-serif);
     -webkit-tap-highlight-color: transparent;
   }
 
   body {
     margin: 0;
     min-height: 100dvh;
-    background-color: var(--color-canvas);
-    color: var(--color-ink);
+    background-color: #E6DAC3;
+    background-image:
+      radial-gradient(ellipse at 18% 0%, rgba(245, 238, 219, 0.55) 0%, transparent 55%),
+      radial-gradient(ellipse at 88% 100%, rgba(185, 162, 126, 0.35) 0%, transparent 60%);
+    color: #241C14;
   }
 
   button,
@@ -39,41 +40,344 @@
   }
 }
 
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-body {
+  font-family: var(--font-serif);
+}
+
+.font-typewriter {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-.card-surface {
-  background-color: var(--color-surface);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    0 2px 10px rgba(0, 0, 0, 0.28);
+/* Fixed subtle SVG paper-fiber grain overlay across viewport */
+.paper-grain-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0.055;
+  mix-blend-mode: multiply;
 }
 
-.card-surface-raised {
-  background-color: var(--color-surface-raised);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 8px 28px rgba(0, 0, 0, 0.45);
+@layer components {
+  /* Pasted vellum sheet */
+  .vellum-sheet {
+    background-color: #F5EEDB;
+    border: 1.5px solid #241C14;
+    box-shadow: 3px 4px 0 rgba(36, 28, 20, 0.85);
+  }
+
+  /* Secondary manila index card */
+  .manila-sheet {
+    background-color: #DFCFAF;
+    border: 1.5px solid #241C14;
+    box-shadow: 2px 3px 0 rgba(36, 28, 20, 0.8);
+  }
+
+  /* Cobalt blueprint index card for Inactive decks */
+  .blueprint-card {
+    background-color: #DFCFAF;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent,
+      transparent 23px,
+      rgba(29, 62, 110, 0.08) 23px,
+      rgba(29, 62, 110, 0.08) 24px
+    );
+    border: 1.5px solid #1D3E6E;
+    box-shadow: 3px 4px 0 rgba(29, 62, 110, 0.82);
+  }
+
+  /* Cut-out pasted button: depresses flat on :active */
+  .paper-btn {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    background-color: #F5EEDB;
+    color: #241C14;
+    border: 1.5px solid #241C14;
+    box-shadow: 2px 3px 0 #241C14;
+    transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
+  }
+
+  .paper-btn:hover:not(:disabled) {
+    background-color: #FBF7EB;
+  }
+
+  .paper-btn:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 #241C14;
+  }
+
+  .paper-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .paper-btn-manila {
+    background-color: #DFCFAF;
+  }
+
+  .paper-btn-manila:hover:not(:disabled) {
+    background-color: #E9DEC5;
+  }
+
+  .paper-btn-ink {
+    background-color: #241C14;
+    color: #F5EEDB;
+    border-color: #241C14;
+    box-shadow: 2px 3px 0 #6B5A48;
+  }
+
+  .paper-btn-ink:hover:not(:disabled) {
+    background-color: #352A1F;
+  }
+
+  .paper-btn-ink:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 #6B5A48;
+  }
+
+  .paper-btn-crimson {
+    background-color: #9B2226;
+    color: #F5EEDB;
+    border-color: #241C14;
+    box-shadow: 2px 3px 0 #241C14;
+  }
+
+  .paper-btn-crimson:hover:not(:disabled) {
+    background-color: #AE282D;
+  }
+
+  .paper-btn-crimson:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 #241C14;
+  }
+
+  .paper-btn-cobalt {
+    background-color: #F5EEDB;
+    color: #1D3E6E;
+    border: 1.5px solid #1D3E6E;
+    box-shadow: 2px 3px 0 #1D3E6E;
+  }
+
+  .paper-btn-cobalt:hover:not(:disabled) {
+    background-color: #EEF2F7;
+  }
+
+  .paper-btn-cobalt:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 #1D3E6E;
+  }
+
+  .paper-btn-botanical {
+    background-color: #2D5A27;
+    color: #F5EEDB;
+    border-color: #241C14;
+    box-shadow: 2px 3px 0 #241C14;
+  }
+
+  .paper-btn-botanical:hover:not(:disabled) {
+    background-color: #356B2E;
+  }
+
+  .paper-btn-botanical:active:not(:disabled) {
+    transform: translate(2px, 2px);
+    box-shadow: 0 0 0 #241C14;
+  }
 }
 
-/* Subtle custom scrollbar */
+/* Translucent warm masking tape strip */
+.tape-strip {
+  position: relative;
+  background-color: rgba(235, 220, 185, 0.72);
+  border: 1px solid rgba(107, 90, 72, 0.28);
+  box-shadow: 0 1px 2px rgba(36, 28, 20, 0.14);
+  backdrop-filter: blur(1px);
+}
+
+/* Crimson embossed wax seal */
+.wax-seal {
+  background: radial-gradient(circle at 32% 30%, #C03237 0%, #9B2226 55%, #731619 100%);
+  color: #F5EEDB;
+  border: 1.5px solid #4E0E10;
+  box-shadow:
+    inset 0 0 0 2.5px rgba(245, 238, 219, 0.28),
+    inset 0 2px 4px rgba(255, 255, 255, 0.22),
+    2px 3px 0 rgba(36, 28, 20, 0.55);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.wax-seal-btn {
+  transition: transform 90ms ease, box-shadow 90ms ease, filter 120ms ease;
+}
+
+.wax-seal-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.wax-seal-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow:
+    inset 0 0 0 2.5px rgba(245, 238, 219, 0.28),
+    0 0 0 rgba(36, 28, 20, 0.55);
+}
+
+/* Botanical-green rubber stamp (TALLIED ✓) */
+.rubber-stamp-green {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #2D5A27;
+  border: 2px double #2D5A27;
+  background-color: rgba(245, 238, 219, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(45, 90, 39, 0.15);
+  transform: rotate(-2.2deg);
+}
+
+/* Archival brown rubber stamp */
+.rubber-stamp-brown {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #6B5A48;
+  border: 2px double #6B5A48;
+  background-color: rgba(245, 238, 219, 0.85);
+  transform: rotate(-1.2deg);
+}
+
+/* Crimson rubber stamp (BEST MATCH / alerts) */
+.rubber-stamp-crimson {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #9B2226;
+  border: 2px double #9B2226;
+  background-color: rgba(245, 238, 219, 0.92);
+  transform: rotate(-1.8deg);
+}
+
+/* Cobalt blueprint stamp */
+.rubber-stamp-cobalt {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #1D3E6E;
+  border: 2px double #1D3E6E;
+  background-color: rgba(245, 238, 219, 0.9);
+  transform: rotate(0.6deg);
+}
+
+/* Torn-paper receipt clip-path */
+.torn-receipt {
+  background-color: #F5EEDB;
+  border-left: 1.5px solid #241C14;
+  border-right: 1.5px solid #241C14;
+  filter: drop-shadow(0 6px 10px rgba(36, 28, 20, 0.28));
+}
+
+/* Ruled ledger paper input */
+.ruled-input {
+  font-family: var(--font-mono);
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px solid #241C14;
+  color: #241C14;
+  border-radius: 0;
+}
+
+.ruled-input:focus {
+  outline: none;
+  border-bottom-color: #9B2226;
+  background-color: rgba(245, 238, 219, 0.5);
+}
+
+/* Photo-mount corner triangles framing card art */
+.photo-mount-wrap {
+  position: relative;
+}
+
+.photo-corner {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.photo-corner-tl {
+  top: -1px;
+  left: -1px;
+  background: linear-gradient(135deg, #241C14 50%, transparent 51%);
+}
+
+.photo-corner-tr {
+  top: -1px;
+  right: -1px;
+  background: linear-gradient(225deg, #241C14 50%, transparent 51%);
+}
+
+.photo-corner-bl {
+  bottom: -1px;
+  left: -1px;
+  background: linear-gradient(45deg, #241C14 50%, transparent 51%);
+}
+
+.photo-corner-br {
+  bottom: -1px;
+  right: -1px;
+  background: linear-gradient(315deg, #241C14 50%, transparent 51%);
+}
+
+/* Warm ink/gold pulse ring for Ctrl+Z restored card */
+@keyframes ledgerPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(155, 34, 38, 0.65), 0 0 0 3px rgba(196, 142, 43, 0.85);
+    background-color: rgba(223, 207, 175, 0.9);
+  }
+  55% {
+    box-shadow: 0 0 0 8px rgba(196, 142, 43, 0.18), 0 0 0 3px rgba(196, 142, 43, 0.9);
+    background-color: rgba(245, 238, 219, 1);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(196, 142, 43, 0);
+  }
+}
+
+.animate-ledger-pulse {
+  animation: ledgerPulse 1.4s ease-out 2;
+}
+
+/* Subtle archival scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: #DFCFAF;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(36, 28, 20, 0.35);
+  border: 2px solid #DFCFAF;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(36, 28, 20, 0.55);
 }

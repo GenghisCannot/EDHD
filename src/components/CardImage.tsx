@@ -23,11 +23,11 @@ export function CardImage({
     return (
       <div
         aria-label={alt}
-        className="flex h-full w-full flex-col items-center justify-center bg-[#15171c] p-1 text-center text-[#6c6962]"
+        className="flex h-full w-full flex-col items-center justify-center bg-[#DFCFAF] p-1.5 text-center text-[#6B5A48]"
       >
-        <Layers className={compact ? 'h-3.5 w-3.5 opacity-60' : 'h-5 w-5 opacity-60'} />
+        <Layers className={compact ? 'h-3.5 w-3.5 opacity-70' : 'h-5 w-5 opacity-70'} />
         {!compact && alt && (
-          <span className="mt-1 line-clamp-2 text-[10px] leading-tight text-[#8f8b82]">
+          <span className="mt-1 line-clamp-2 font-serif text-[11px] font-medium leading-tight text-[#241C14]">
             {alt}
           </span>
         )}

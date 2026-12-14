@@ -103,7 +103,6 @@ export function ImportDeckModal({
         return deckCard
       })
 
-      // Count how many non-basic cards already exist in other decks
       const duplicateOracles = new Set<string>()
       for (const card of newCards) {
         if (card.isBasicLand) continue
@@ -113,7 +112,6 @@ export function ImportDeckModal({
 
       let builtDeck: Deck
       if (targetDeck && !replaceExisting) {
-        // Merge into existing deck by oracleId (summing quantity for basics or matching cards)
         const existingCards = [...targetDeck.cards]
         const existingCommanderIds = [...targetDeck.commanderIds]
 
@@ -127,10 +125,7 @@ export function ImportDeckModal({
             }
           } else {
             existingCards.push(incoming)
-            if (
-              newCommanderIds.includes(incoming.id) &&
-              existingCommanderIds.length < 2
-            ) {
+            if (newCommanderIds.includes(incoming.id) && existingCommanderIds.length < 2) {
               existingCommanderIds.push(incoming.id)
             }
           }
@@ -175,19 +170,24 @@ export function ImportDeckModal({
       role="dialog"
       aria-modal="true"
       aria-label={targetDeck ? `Import cards into ${targetDeck.name}` : 'Import decklist'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#241C14]/60 p-4 backdrop-blur-[1px]"
       onClick={onClose}
     >
       <div
-        className="card-surface-raised relative max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl p-5 sm:p-6"
+        className="vellum-sheet relative max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-[3px] p-5 sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4">
+        <div
+          aria-hidden="true"
+          className="tape-strip pointer-events-none absolute left-1/2 top-0 h-4 w-24 -translate-x-1/2 -translate-y-2 rotate-1"
+        />
+
+        <div className="flex items-start justify-between gap-4 border-b border-dashed border-[#6B5A48]/50 pb-3">
           <div>
-            <h2 className="text-lg font-semibold text-[#ece9e2]">
-              {targetDeck ? `Import into ${targetDeck.name}` : 'Import Commander Decklist'}
+            <h2 className="font-display text-3xl leading-tight text-[#241C14]">
+              {targetDeck ? `Import into ${targetDeck.name}` : 'Import Decklist'}
             </h2>
-            <p className="mt-0.5 text-xs text-[#9e9a90]">
+            <p className="mt-0.5 font-serif text-sm text-[#6B5A48]">
               Paste from Moxfield, Archidekt, EDHREC, or MTGO. Resolved in batches of 75 via
               Scryfall.
             </p>
@@ -196,21 +196,21 @@ export function ImportDeckModal({
             type="button"
             onClick={onClose}
             aria-label="Close import modal"
-            className="rounded-lg p-1.5 text-[#9e9a90] hover:bg-white/[0.08] hover:text-white"
+            className="paper-btn paper-btn-manila rounded-[2px] p-1.5"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="mt-4 space-y-4">
           {!targetDeck && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_140px]">
               <div>
                 <label
                   htmlFor="import-deck-name"
-                  className="block text-xs font-medium text-[#c3bfb6]"
+                  className="font-typewriter block text-[11px] font-bold uppercase tracking-wider text-[#6B5A48]"
                 >
-                  Deck Name
+                  Folio Title
                 </label>
                 <input
                   id="import-deck-name"
@@ -218,13 +218,13 @@ export function ImportDeckModal({
                   value={deckName}
                   onChange={(e) => setDeckName(e.target.value)}
                   placeholder="e.g., Atraxa Superfriends"
-                  className="mt-1 w-full rounded-lg border border-white/[0.1] bg-[#14161a] px-3 py-2 text-sm text-[#ece9e2] placeholder-[#6c6962] focus:border-amber-500/50 focus:outline-none"
+                  className="ruled-input mt-1 w-full py-1.5 text-sm placeholder-[#6B5A48]/70"
                 />
               </div>
               <div>
                 <label
                   htmlFor="import-deck-status"
-                  className="block text-xs font-medium text-[#c3bfb6]"
+                  className="font-typewriter block text-[11px] font-bold uppercase tracking-wider text-[#6B5A48]"
                 >
                   Status
                 </label>
@@ -232,7 +232,7 @@ export function ImportDeckModal({
                   id="import-deck-status"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as DeckStatus)}
-                  className="mt-1 w-full rounded-lg border border-white/[0.1] bg-[#14161a] px-3 py-2 text-sm text-[#ece9e2] focus:border-amber-500/50 focus:outline-none"
+                  className="mt-1 w-full rounded-[2px] border-[1.5px] border-[#241C14] bg-[#DFCFAF] px-2.5 py-1.5 font-typewriter text-xs font-bold text-[#241C14] focus:outline-none"
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
@@ -242,12 +242,12 @@ export function ImportDeckModal({
           )}
 
           {targetDeck && (
-            <label className="flex items-center gap-2 text-xs text-[#c3bfb6]">
+            <label className="flex cursor-pointer items-center gap-2 font-typewriter text-xs font-bold text-[#241C14]">
               <input
                 type="checkbox"
                 checked={replaceExisting}
                 onChange={(e) => setReplaceExisting(e.target.checked)}
-                className="h-4 w-4 rounded border-white/20 bg-[#14161a] accent-amber-500"
+                className="h-4 w-4 accent-[#9B2226]"
               />
               Replace existing cards instead of merging
             </label>
@@ -257,9 +257,9 @@ export function ImportDeckModal({
             <div className="flex items-center justify-between">
               <label
                 htmlFor="import-decklist-textarea"
-                className="text-xs font-medium text-[#c3bfb6]"
+                className="font-typewriter text-[11px] font-bold uppercase tracking-wider text-[#6B5A48]"
               >
-                Decklist
+                Card List
               </label>
               <button
                 type="button"
@@ -267,7 +267,7 @@ export function ImportDeckModal({
                   setRawText(SAMPLE_LIST)
                   if (!deckName && !targetDeck) setDeckName("Atraxa, Praetors' Voice")
                 }}
-                className="text-[11px] font-medium text-amber-400 hover:text-amber-300"
+                className="font-typewriter text-[11px] font-bold text-[#9B2226] underline hover:text-[#241C14]"
               >
                 Load sample list
               </button>
@@ -282,9 +282,9 @@ export function ImportDeckModal({
                 setUnmatchedLines([])
               }}
               placeholder={`// Commander\n1 Atraxa, Praetors' Voice (2XM) 190\n\n// Deck\n1 Sol Ring (CMM) 410\n1 Rhystic Study\n12 Island`}
-              className="mt-1 w-full rounded-xl border border-white/[0.1] bg-[#14161a] p-3 font-mono text-xs leading-relaxed text-[#ece9e2] placeholder-[#6c6962] focus:border-amber-500/50 focus:outline-none"
+              className="mt-1.5 w-full rounded-[2px] border-[1.5px] border-[#241C14] bg-[#E6DAC3]/55 p-3 font-typewriter text-xs leading-relaxed text-[#241C14] placeholder-[#6B5A48] focus:bg-[#FBF7EB] focus:outline-none"
             />
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#9e9a90] tabular-nums">
+            <div className="mt-1.5 flex items-center justify-between font-typewriter text-[11px] tabular-nums text-[#6B5A48]">
               <span>
                 {parsedLines.length} unique entries · {totalCardCount} total cards
               </span>
@@ -297,19 +297,19 @@ export function ImportDeckModal({
           </div>
 
           {resolving && (
-            <div className="rounded-xl border border-white/[0.08] bg-[#16181c] p-3.5">
-              <div className="flex items-center justify-between text-xs text-[#ece9e2]">
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+            <div className="manila-sheet rounded-[2px] p-3.5">
+              <div className="flex items-center justify-between font-typewriter text-xs text-[#241C14]">
+                <span className="inline-flex items-center gap-2 font-bold">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9B2226]" />
                   Resolving printings via Scryfall…
                 </span>
-                <span className="font-mono tabular-nums text-[#9e9a90]">
+                <span className="font-bold tabular-nums text-[#6B5A48]">
                   {progress.completed} / {progress.total}
                 </span>
               </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+              <div className="mt-2 h-2 overflow-hidden border border-[#241C14] bg-[#F5EEDB] p-[1px]">
                 <div
-                  className="h-full rounded-full bg-[#d99a3c] transition-all duration-200"
+                  className="h-full bg-[#241C14] transition-all duration-200"
                   style={{
                     width: `${progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0}%`,
                   }}
@@ -319,20 +319,20 @@ export function ImportDeckModal({
           )}
 
           {error && (
-            <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <div className="flex items-start gap-2 rounded-[2px] border-[1.5px] border-[#9B2226] bg-[#9B2226]/10 p-3 font-typewriter text-xs font-bold text-[#9B2226]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {unmatchedLines.length > 0 && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-amber-200">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                {unmatchedLines.length} line{unmatchedLines.length === 1 ? '' : 's'} couldn’t be
-                matched
+            <div className="rounded-[2px] border border-dashed border-[#9B2226] bg-[#DFCFAF] p-3.5 text-xs">
+              <div className="flex items-center gap-2 font-typewriter font-bold text-[#9B2226]">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {unmatchedLines.length} line{unmatchedLines.length === 1 ? '' : 's'} couldn&apos;t
+                be matched
               </div>
-              <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-[11px] text-amber-100/90">
+              <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto font-typewriter text-[11px] text-[#241C14]">
                 {unmatchedLines.map((u, i) => (
                   <li key={i}>• {u.rawLine}</li>
                 ))}
@@ -345,7 +345,7 @@ export function ImportDeckModal({
                       onCompleteImport(pendingDeck.deck, pendingDeck.duplicateCount)
                       onClose()
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#d99a3c] px-3.5 py-2 text-xs font-semibold text-[#111214] hover:bg-[#eab762]"
+                    className="paper-btn paper-btn-crimson inline-flex items-center gap-1.5 rounded-[2px] px-3.5 py-2 text-xs font-bold"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Import {pendingDeck.deck.cards.length} Matched Cards Anyway
@@ -360,7 +360,7 @@ export function ImportDeckModal({
               type="button"
               disabled={resolving}
               onClick={onClose}
-              className="rounded-lg border border-white/[0.1] px-4 py-2 text-xs font-medium text-[#d4d0c7] hover:bg-white/[0.05]"
+              className="paper-btn paper-btn-manila rounded-[2px] px-4 py-2 text-xs font-bold"
             >
               Cancel
             </button>
@@ -369,7 +369,7 @@ export function ImportDeckModal({
               type="button"
               disabled={resolving || parsedLines.length === 0}
               onClick={handleResolveAndImport}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#d99a3c] px-4 py-2 text-xs font-semibold text-[#111214] transition-colors hover:bg-[#eab762] disabled:opacity-50"
+              className="paper-btn paper-btn-crimson inline-flex items-center gap-1.5 rounded-[2px] px-4 py-2 text-xs font-bold"
             >
               {resolving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

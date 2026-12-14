@@ -327,3 +327,201 @@ export function getDeckCardCounts(deck: Deck): { total: number; checked: number;
   }
   return { total, checked, missing: Math.max(0, total - checked) }
 }
+
+export type CannibalizeSource = {
+  deckId: string
+  deckName: string
+  deckStatus: DeckStatus
+  cardId: string
+  availableCount: number
+  setCode: string
+  collectorNumber: string
+  scryfallId: string
+  imageUri: string
+  backImageUri?: string
+}
+
+export type ActiveDonorSummary = {
+  deckId: string
+  deckName: string
+  overlapCount: number
+  isBestMatch: boolean
+}
+
+export type CannibalizeCardSlot = {
+  targetCardId: string
+  oracleId: string
+  cardName: string
+  imageUri: string
+  backImageUri?: string
+  activeSources: CannibalizeSource[]
+  inactiveSources: CannibalizeSource[]
+}
+
+export type CannibalizePlan = {
+  targetDeckId: string
+  activeDonors: ActiveDonorSummary[]
+  cardSlots: CannibalizeCardSlot[]
+}
+
+/**
+ * Computes every missing non-basic card in targetDeckId that is physically checked in
+ * inside other decks, ranking overlapping Active decks so the highest-overlap deck
+ * is flagged as BEST MATCH.
+ */
+export function buildCannibalizePlan(decks: Deck[], targetDeckId: string): CannibalizePlan {
+  const targetDeck = decks.find((d) => d.id === targetDeckId)
+  if (!targetDeck) {
+    return { targetDeckId, activeDonors: [], cardSlots: [] }
+  }
+
+  const otherByOracle = buildSharedLookupForDeck(decks, targetDeckId)
+  const donorCounts = new Map<string, { deckName: string; count: number }>()
+  const cardSlots: CannibalizeCardSlot[] = []
+
+  for (const card of targetDeck.cards) {
+    if (card.isBasicLand) continue
+    if (card.checkedCount >= card.quantity) continue
+
+    const placements = (otherByOracle.get(card.oracleId) ?? []).filter((p) => p.checkedCount > 0)
+    if (placements.length === 0) continue
+
+    const activeSources: CannibalizeSource[] = []
+    const inactiveSources: CannibalizeSource[] = []
+
+    for (const p of placements) {
+      const src: CannibalizeSource = {
+        deckId: p.deckId,
+        deckName: p.deckName,
+        deckStatus: p.deckStatus,
+        cardId: p.cardId,
+        availableCount: p.checkedCount,
+        setCode: p.setCode,
+        collectorNumber: p.collectorNumber,
+        scryfallId: p.scryfallId,
+        imageUri: p.imageUri,
+        backImageUri: p.backImageUri,
+      }
+      if (p.deckStatus === 'active') {
+        activeSources.push(src)
+        const cur = donorCounts.get(p.deckId)
+        if (cur) {
+          cur.count++
+        } else {
+          donorCounts.set(p.deckId, { deckName: p.deckName, count: 1 })
+        }
+      } else {
+        inactiveSources.push(src)
+      }
+    }
+
+    activeSources.sort((a, b) => a.deckName.localeCompare(b.deckName))
+    inactiveSources.sort((a, b) => a.deckName.localeCompare(b.deckName))
+
+    cardSlots.push({
+      targetCardId: card.id,
+      oracleId: card.oracleId,
+      cardName: card.name,
+      imageUri: card.imageUri,
+      backImageUri: card.backImageUri,
+      activeSources,
+      inactiveSources,
+    })
+  }
+
+  cardSlots.sort((a, b) => a.cardName.localeCompare(b.cardName))
+
+  const sortedDonors = Array.from(donorCounts.entries())
+    .map(([deckId, info]) => ({
+      deckId,
+      deckName: info.deckName,
+      overlapCount: info.count,
+      isBestMatch: false,
+    }))
+    .sort((a, b) => {
+      if (b.overlapCount !== a.overlapCount) return b.overlapCount - a.overlapCount
+      return a.deckName.localeCompare(b.deckName)
+    })
+
+  if (sortedDonors.length > 0) {
+    sortedDonors[0].isBestMatch = true
+  }
+
+  return {
+    targetDeckId,
+    activeDonors: sortedDonors,
+    cardSlots,
+  }
+}
+
+export type ActivationTransferItem = {
+  fromDeckId: string
+  fromCardId: string
+  toCardId: string
+}
+
+export type ExecuteActivationParams = {
+  targetDeckId: string
+  transfers: ActivationTransferItem[]
+  shelveDonorDeckIds?: string[]
+  nowIso?: string
+}
+
+/**
+ * Atomically activates targetDeckId, executes all selected physical card transfers
+ * (syncing printing metadata), and optionally shelves stripped donor decks.
+ */
+export function executeActivationAndCannibalize(
+  decks: Deck[],
+  params: ExecuteActivationParams,
+): { decks: Deck[]; updatedDeckIds: string[]; transferredCount: number } | null {
+  const {
+    targetDeckId,
+    transfers,
+    shelveDonorDeckIds = [],
+    nowIso = new Date().toISOString(),
+  } = params
+
+  if (!decks.some((d) => d.id === targetDeckId)) return null
+
+  let workingDecks = decks
+  const touchedIds = new Set<string>([targetDeckId])
+  let transferredCount = 0
+
+  for (const t of transfers) {
+    const res = transferPhysicalCopy(workingDecks, {
+      fromDeckId: t.fromDeckId,
+      fromCardId: t.fromCardId,
+      toDeckId: targetDeckId,
+      toCardId: t.toCardId,
+      syncPrinting: true,
+      nowIso,
+    })
+    if (res) {
+      workingDecks = res.decks
+      touchedIds.add(t.fromDeckId)
+      touchedIds.add(targetDeckId)
+      transferredCount++
+    }
+  }
+
+  const shelveSet = new Set(shelveDonorDeckIds.filter((id) => id !== targetDeckId))
+  for (const id of shelveSet) touchedIds.add(id)
+
+  const finalDecks = workingDecks.map((deck) => {
+    if (deck.id === targetDeckId) {
+      return { ...deck, status: 'active' as const, updatedAt: nowIso }
+    }
+    if (shelveSet.has(deck.id)) {
+      return { ...deck, status: 'inactive' as const, updatedAt: nowIso }
+    }
+    return deck
+  })
+
+  return {
+    decks: finalDecks,
+    updatedDeckIds: Array.from(touchedIds),
+    transferredCount,
+  }
+}
+

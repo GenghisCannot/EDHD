@@ -11,7 +11,12 @@ import type { User } from 'firebase/auth'
 import { db } from '../lib/firebase'
 import { loadLocalDecks, saveLocalDecks } from '../lib/localCache'
 import { sanitizeDeck } from '../lib/backup'
-import { transferPhysicalCopy, type TransferPhysicalCopyParams } from '../lib/sharedCards'
+import {
+  executeActivationAndCannibalize,
+  transferPhysicalCopy,
+  type ExecuteActivationParams,
+  type TransferPhysicalCopyParams,
+} from '../lib/sharedCards'
 import type { Deck, SyncStatus } from '../types/deck'
 
 export const STOCKTAKE_DEBOUNCE_MS = 1500
@@ -35,6 +40,7 @@ export type UseDecksResult = {
   saveDeckDebounced: (deck: Deck) => void
   deleteDeck: (deckId: string) => void
   transferCopy: (params: TransferPhysicalCopyParams) => boolean
+  activateAndCannibalize: (params: ExecuteActivationParams) => number
   replaceAllDecks: (nextDecks: Deck[]) => Promise<void>
   mergeImportedDecks: (incoming: Deck[]) => Promise<void>
   flushPendingWrites: () => Promise<void>
@@ -456,6 +462,48 @@ export function useDecks(user: User | null): UseDecksResult {
     [commitLocalState],
   )
 
+  const activateAndCannibalize = useCallback(
+    (params: ExecuteActivationParams): number => {
+      const result = executeActivationAndCannibalize(decksRef.current, params)
+      if (!result) return 0
+
+      commitLocalState(result.decks)
+
+      const uid = userRef.current?.uid
+      if (!uid) return result.transferredCount
+
+      for (const id of result.updatedDeckIds) {
+        const timer = debounceTimersRef.current.get(id)
+        if (timer) {
+          clearTimeout(timer)
+          debounceTimersRef.current.delete(id)
+        }
+        pendingDecksRef.current.delete(id)
+      }
+
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
+      const batch = writeBatch(db)
+      for (const id of result.updatedDeckIds) {
+        const updatedDeck = result.decks.find((d) => d.id === id)
+        if (updatedDeck) {
+          batch.set(doc(db, 'users', uid, 'decks', id), sanitizeDeck(updatedDeck))
+        }
+      }
+      batch
+        .commit()
+        .then(() => {
+          setSyncStatus(navigator.onLine ? 'synced' : 'offline')
+        })
+        .catch((err) => {
+          setSyncStatus('error')
+          setSyncError(err instanceof Error ? err.message : 'Failed to sync manifest transfer.')
+        })
+
+      return result.transferredCount
+    },
+    [commitLocalState],
+  )
+
   return {
     decks,
     hydrated,
@@ -468,6 +516,7 @@ export function useDecks(user: User | null): UseDecksResult {
     saveDeckDebounced,
     deleteDeck,
     transferCopy,
+    activateAndCannibalize,
     replaceAllDecks,
     mergeImportedDecks,
     flushPendingWrites,

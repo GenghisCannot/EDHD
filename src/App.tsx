@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { AlertCircle, CloudUpload, X } from 'lucide-react'
+import { CannibalizeDrawer } from './components/CannibalizeDrawer'
 import { DeckDetail, type DeckDetailMode } from './components/DeckDetail'
 import { DeckGrid } from './components/DeckGrid'
 import { Header, type AppTab } from './components/Header'
@@ -27,6 +28,7 @@ export default function App() {
     saveDeckDebounced,
     deleteDeck,
     transferCopy,
+    activateAndCannibalize,
     replaceAllDecks,
     mergeImportedDecks,
     flushPendingWrites,
@@ -35,6 +37,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('decks')
   const [openDeckId, setOpenDeckId] = useState<string | null>(null)
   const [openDeckMode, setOpenDeckMode] = useState<DeckDetailMode>('list')
+  const [cannibalizeDeckId, setCannibalizeDeckId] = useState<string | null>(null)
   const [importModalTargetDeckId, setImportModalTargetDeckId] = useState<string | null | undefined>(
     undefined,
   )
@@ -45,17 +48,30 @@ export default function App() {
   const [bannerError, setBannerError] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastAction | null>(null)
 
-  const showToast = useCallback((message: string, onUndo?: () => void) => {
-    setToast({
-      id: `${Date.now()}-${Math.random()}`,
-      message,
-      onUndo,
-    })
-  }, [])
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { onUndo?: () => void; thumbnailUri?: string; cardName?: string },
+    ) => {
+      setToast({
+        id: `${Date.now()}-${Math.random()}`,
+        message,
+        onUndo: options?.onUndo,
+        thumbnailUri: options?.thumbnailUri,
+        cardName: options?.cardName,
+      })
+    },
+    [],
+  )
 
   const openDeck = useMemo(
     () => (openDeckId ? decks.find((d) => d.id === openDeckId) ?? null : null),
     [decks, openDeckId],
+  )
+
+  const cannibalizeDeck = useMemo(
+    () => (cannibalizeDeckId ? decks.find((d) => d.id === cannibalizeDeckId) ?? null : null),
+    [decks, cannibalizeDeckId],
   )
 
   const importModalTargetDeck = useMemo(() => {
@@ -82,7 +98,7 @@ export default function App() {
     const now = new Date().toISOString()
     const newDeck: Deck = {
       id: crypto.randomUUID(),
-      name: `New Commander Deck`,
+      name: 'New Commander Folio',
       status: 'active',
       commanderIds: [],
       cards: [],
@@ -92,12 +108,12 @@ export default function App() {
     saveDeckImmediate(newDeck)
     setOpenDeckMode('list')
     setOpenDeckId(newDeck.id)
-    showToast('Created blank deck — search Scryfall or paste a list to add cards')
+    showToast('Created blank folio — search Scryfall or paste a list to add cards')
   }
 
   const handleExportJson = () => {
     triggerJsonDownload(decks)
-    showToast(`Exported ${decks.length} deck${decks.length === 1 ? '' : 's'} to JSON`)
+    showToast(`Exported ${decks.length} folio${decks.length === 1 ? '' : 's'} to JSON`)
   }
 
   const handleImportJsonFile = async (file: File) => {
@@ -114,7 +130,21 @@ export default function App() {
   const combinedError = bannerError ?? auth.error ?? syncError
 
   return (
-    <div className="min-h-dvh bg-[#111214] text-[#ece9e2]">
+    <div className="relative min-h-dvh bg-[#E6DAC3] text-[#241C14]">
+      {/* Fixed SVG feTurbulence Paper-Fiber Grain Overlay */}
+      <svg aria-hidden="true" className="paper-grain-overlay h-full w-full">
+        <filter id="edhd-paper-grain">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.82"
+            numOctaves="3"
+            stitchTiles="stitch"
+          />
+          <feColorMatrix type="saturate" values="0" />
+        </filter>
+        <rect width="100%" height="100%" filter="url(#edhd-paper-grain)" />
+      </svg>
+
       <Header
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -131,12 +161,12 @@ export default function App() {
         onImportJsonFile={(file) => void handleImportJsonFile(file)}
       />
 
-      <main className="mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6">
-        {/* Error Banner */}
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-6 sm:px-6">
+        {/* Error Slip */}
         {combinedError && (
-          <div className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="mb-5 flex items-start justify-between gap-3 rounded-[3px] border-[1.5px] border-[#9B2226] bg-[#F5EEDB] px-4 py-3 font-typewriter text-xs font-bold text-[#9B2226] shadow-[2px_3px_0_#9B2226]">
             <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{combinedError}</span>
             </div>
             <button
@@ -146,7 +176,7 @@ export default function App() {
                 auth.clearError()
               }}
               aria-label="Dismiss error"
-              className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
+              className="rounded p-0.5 hover:bg-[#9B2226]/10"
             >
               <X className="h-4 w-4" />
             </button>
@@ -155,16 +185,17 @@ export default function App() {
 
         {/* Local-to-Cloud Merge Banner after Sign-In */}
         {auth.user && localOnlyDecks.length > 0 && (
-          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="manila-sheet mb-5 flex flex-col gap-3 rounded-[3px] p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5 text-xs">
-              <CloudUpload className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <CloudUpload className="mt-0.5 h-4 w-4 shrink-0 text-[#9B2226]" />
               <div>
-                <p className="font-semibold text-amber-100">
-                  {localOnlyDecks.length} local deck{localOnlyDecks.length === 1 ? '' : 's'} not
-                  yet in your cloud library
+                <p className="font-typewriter font-bold text-[#241C14]">
+                  {localOnlyDecks.length} local folio{localOnlyDecks.length === 1 ? '' : 's'} not
+                  yet archived in cloud
                 </p>
-                <p className="mt-0.5 text-amber-200/80">
-                  Upload them to sync across all your devices, or dismiss to keep only cloud decks.
+                <p className="mt-0.5 font-serif text-sm text-[#6B5A48]">
+                  Upload them to sync across all your devices, or dismiss to keep only cloud
+                  folios.
                 </p>
               </div>
             </div>
@@ -172,14 +203,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void uploadLocalDecksToCloud()}
-                className="rounded-lg bg-[#d99a3c] px-3 py-1.5 text-xs font-semibold text-[#111214] hover:bg-[#eab762]"
+                className="paper-btn paper-btn-crimson rounded-[2px] px-3 py-1.5 text-xs font-bold"
               >
                 Upload to Cloud
               </button>
               <button
                 type="button"
                 onClick={dismissLocalMerge}
-                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-[#ece9e2] hover:bg-white/10"
+                className="paper-btn rounded-[2px] px-3 py-1.5 text-xs font-bold"
               >
                 Dismiss
               </button>
@@ -188,11 +219,11 @@ export default function App() {
         )}
 
         {!hydrated ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="card-surface h-64 animate-pulse rounded-2xl bg-[#181a1e]"
+                className="vellum-sheet h-64 animate-pulse rounded-[3px] bg-[#DFCFAF]/70"
               />
             ))}
           </div>
@@ -218,9 +249,10 @@ export default function App() {
             onDeleteDeck={(deckId) => {
               deleteDeck(deckId)
               setOpenDeckId(null)
-              showToast('Deleted deck')
+              showToast('Discarded folio')
             }}
             onOpenImportIntoDeck={() => setImportModalTargetDeckId(openDeck.id)}
+            onOpenCannibalize={(deck) => setCannibalizeDeckId(deck.id)}
             onTransferCopy={transferCopy}
             onShowToast={showToast}
           />
@@ -230,18 +262,41 @@ export default function App() {
             onOpenDeck={handleOpenDeck}
             onCreateEmptyDeck={handleCreateEmptyDeck}
             onOpenImportModal={() => setImportModalTargetDeckId(null)}
-            onToggleDeckStatus={(deck) => {
-              const nextStatus = deck.status === 'active' ? 'inactive' : 'active'
-              saveDeckImmediate({ ...deck, status: nextStatus })
-              showToast(
-                `${deck.name} marked ${nextStatus}`,
-                () => saveDeckImmediate(deck),
-              )
+            onShelveDeck={(deck) => {
+              saveDeckImmediate({ ...deck, status: 'inactive' })
+              showToast(`Shelved ${deck.name} as Inactive`, {
+                onUndo: () => saveDeckImmediate(deck),
+              })
             }}
+            onOpenCannibalize={(deck) => setCannibalizeDeckId(deck.id)}
             onOpenSharedTab={() => setActiveTab('shared')}
           />
         )}
       </main>
+
+      {/* Perforated Manila Transfer Manifest Drawer (Activate & Cannibalize) */}
+      {cannibalizeDeck && (
+        <CannibalizeDrawer
+          key={cannibalizeDeck.id}
+          targetDeck={cannibalizeDeck}
+          allDecks={decks}
+          onClose={() => setCannibalizeDeckId(null)}
+          onConfirmActivate={({ targetDeckId, transfers, shelveDonorDeckIds }) => {
+            const targetName = cannibalizeDeck.name
+            const movedCount = activateAndCannibalize({
+              targetDeckId,
+              transfers,
+              shelveDonorDeckIds,
+            })
+            setCannibalizeDeckId(null)
+            showToast(
+              movedCount > 0
+                ? `Activated ${targetName} & pulled ${movedCount} staple${movedCount === 1 ? '' : 's'}`
+                : `Activated ${targetName}`,
+            )
+          }}
+        />
+      )}
 
       {/* Bulk Decklist Paste Import Modal */}
       {importModalTargetDeckId !== undefined && (
@@ -254,9 +309,7 @@ export default function App() {
             setOpenDeckMode('list')
             setOpenDeckId(importedDeck.id)
             const dupSuffix =
-              duplicateCount > 0
-                ? ` · ${duplicateCount} shared with other decks`
-                : ''
+              duplicateCount > 0 ? ` · ${duplicateCount} shared with other folios` : ''
             showToast(
               `Imported ${importedDeck.name} (${importedDeck.cards.reduce((s, c) => s + c.quantity, 0)} cards${dupSuffix})`,
             )
@@ -274,7 +327,9 @@ export default function App() {
             const incoming = pendingBackup.decks
             setPendingBackup(null)
             void mergeImportedDecks(incoming).then(() =>
-              showToast(`Merged ${incoming.length} deck${incoming.length === 1 ? '' : 's'} from backup`),
+              showToast(
+                `Merged ${incoming.length} folio${incoming.length === 1 ? '' : 's'} from archive`,
+              ),
             )
           }}
           onReplace={() => {
@@ -282,7 +337,9 @@ export default function App() {
             setPendingBackup(null)
             setOpenDeckId(null)
             void replaceAllDecks(incoming).then(() =>
-              showToast(`Replaced library with ${incoming.length} deck${incoming.length === 1 ? '' : 's'}`),
+              showToast(
+                `Replaced ledger with ${incoming.length} folio${incoming.length === 1 ? '' : 's'}`,
+              ),
             )
           }}
         />

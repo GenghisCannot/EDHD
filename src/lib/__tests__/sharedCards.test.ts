@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildCannibalizePlan,
   buildPrepPullList,
   buildSharedCardGroups,
+  executeActivationAndCannibalize,
   transferPhysicalCopy,
 } from '../sharedCards'
 import type { Deck, DeckCard } from '../../types/deck'
@@ -121,5 +123,66 @@ describe('sharedCards helpers', () => {
     expect(nextA.cards[0].setCode).toBe('ltc')
     expect(nextA.cards[0].collectorNumber).toBe('284')
     expect(nextB.cards[0].checkedCount).toBe(0)
+  })
+
+  it('ranks overlapping active decks with BEST MATCH and activates/transfers atomically', () => {
+    const inactiveTarget: Deck = {
+      id: 'deck-target',
+      name: 'Muldrotha',
+      status: 'inactive',
+      commanderIds: [],
+      cards: [
+        makeCard({ id: 't-sol', oracleId: 'oracle-sol', name: 'Sol Ring', checkedCount: 0 }),
+        makeCard({ id: 't-rhys', oracleId: 'oracle-rhys', name: 'Rhystic Study', checkedCount: 0 }),
+      ],
+      lastStocktakedAt: null,
+      updatedAt: '2026-12-13T00:00:00Z',
+    }
+    const donorBest: Deck = {
+      id: 'donor-best',
+      name: 'Atraxa',
+      status: 'active',
+      commanderIds: [],
+      cards: [
+        makeCard({ id: 'db-sol', oracleId: 'oracle-sol', name: 'Sol Ring', checkedCount: 1, setCode: 'cmm', collectorNumber: '410' }),
+        makeCard({ id: 'db-rhys', oracleId: 'oracle-rhys', name: 'Rhystic Study', checkedCount: 1, setCode: 'wot', collectorNumber: '25' }),
+      ],
+      lastStocktakedAt: null,
+      updatedAt: '2026-12-13T00:00:00Z',
+    }
+    const donorSecond: Deck = {
+      id: 'donor-second',
+      name: 'Yuriko',
+      status: 'active',
+      commanderIds: [],
+      cards: [
+        makeCard({ id: 'ds-sol', oracleId: 'oracle-sol', name: 'Sol Ring', checkedCount: 1, setCode: 'ltc', collectorNumber: '284' }),
+      ],
+      lastStocktakedAt: null,
+      updatedAt: '2026-12-13T00:00:00Z',
+    }
+
+    const plan = buildCannibalizePlan([inactiveTarget, donorSecond, donorBest], 'deck-target')
+    expect(plan.activeDonors).toHaveLength(2)
+    expect(plan.activeDonors[0]).toMatchObject({ deckId: 'donor-best', overlapCount: 2, isBestMatch: true })
+    expect(plan.activeDonors[1]).toMatchObject({ deckId: 'donor-second', overlapCount: 1, isBestMatch: false })
+
+    const result = executeActivationAndCannibalize([inactiveTarget, donorSecond, donorBest], {
+      targetDeckId: 'deck-target',
+      transfers: [
+        { fromDeckId: 'donor-second', fromCardId: 'ds-sol', toCardId: 't-sol' },
+        { fromDeckId: 'donor-best', fromCardId: 'db-rhys', toCardId: 't-rhys' },
+      ],
+    })
+
+    expect(result).not.toBeNull()
+    expect(result!.transferredCount).toBe(2)
+    const activated = result!.decks.find((d) => d.id === 'deck-target')!
+    expect(activated.status).toBe('active')
+    expect(activated.cards.find((c) => c.id === 't-sol')?.checkedCount).toBe(1)
+    expect(activated.cards.find((c) => c.id === 't-sol')?.setCode).toBe('ltc')
+    expect(activated.cards.find((c) => c.id === 't-rhys')?.checkedCount).toBe(1)
+    expect(result!.decks.find((d) => d.id === 'donor-second')!.cards[0].checkedCount).toBe(0)
+    expect(result!.decks.find((d) => d.id === 'donor-best')!.cards[1].checkedCount).toBe(0)
   })
 })
