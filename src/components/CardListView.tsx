@@ -99,6 +99,17 @@ export function CardListView({
     }
   }, [searchQuery])
 
+  useEffect(() => {
+    if (!hoveredCard) return
+    const clearHover = () => setHoveredCard(null)
+    window.addEventListener('scroll', clearHover, { passive: true })
+    window.addEventListener('blur', clearHover)
+    return () => {
+      window.removeEventListener('scroll', clearHover)
+      window.removeEventListener('blur', clearHover)
+    }
+  }, [hoveredCard])
+
   const filteredCards = useMemo(() => {
     const q = listFilter.trim().toLowerCase()
     return deck.cards
@@ -139,8 +150,24 @@ export function CardListView({
     })
   }
 
+  const activeHoveredCard = useMemo(() => {
+    if (viewMode !== 'list' || !hoveredCard) return null
+    const current = filteredCards.find((c) => c.id === hoveredCard.id)
+    if (!current) return null
+    if (sortMode === 'type') {
+      const groupKey: PrimaryType = deck.commanderIds.includes(current.id)
+        ? 'Commander'
+        : current.primaryType
+      if (collapsedGroups.has(groupKey)) return null
+    }
+    return current
+  }, [viewMode, hoveredCard, filteredCards, sortMode, deck.commanderIds, collapsedGroups])
+
   const renderListRows = (cards: DeckCard[]) => (
-    <div className="divide-y divide-dashed divide-[#6B5A48]/35">
+    <div
+      className="divide-y divide-dashed divide-[#6B5A48]/35"
+      onPointerLeave={() => setHoveredCard(null)}
+    >
       {cards.map((card) => {
         const sharedIn: SharedCardPlacement[] = card.isBasicLand
           ? []
@@ -154,8 +181,14 @@ export function CardListView({
             key={card.id}
             type="button"
             onClick={() => onSelectCard(card)}
-            onMouseEnter={() => setHoveredCard(card)}
-            onMouseLeave={() => setHoveredCard((cur) => (cur?.id === card.id ? null : cur))}
+            onPointerEnter={(e) => {
+              if (e.pointerType === 'mouse') setHoveredCard(card)
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') {
+                setHoveredCard((cur) => (cur?.id === card.id ? null : cur))
+              }
+            }}
             className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#DFCFAF]/65"
           >
             <div className="flex min-w-0 items-center gap-3">
@@ -237,7 +270,7 @@ export function CardListView({
               key={card.id}
               type="button"
               onClick={() => onSelectCard(card)}
-              className="vellum-sheet group relative flex flex-col overflow-hidden rounded-[3px] p-1.5 text-left transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#9B2226]"
+              className="vellum-sheet group relative isolate z-0 flex flex-col overflow-hidden rounded-[3px] p-1.5 text-left transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-[#9B2226]"
             >
               <div className="photo-mount-wrap relative aspect-[488/680] w-full overflow-hidden border border-[#241C14] bg-[#DFCFAF]">
                 <span className="photo-corner photo-corner-tl" />
@@ -521,11 +554,11 @@ export function CardListView({
         </div>
       )}
 
-      {/* Taped Floating Card Preview on Hover (List view on desktop) */}
-      {viewMode === 'list' && hoveredCard && (
+      {/* Taped Floating Card Preview on Hover (List view on desktop with fine hover pointer) */}
+      {activeHoveredCard && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed bottom-6 right-6 z-40 hidden w-56 lg:block"
+          className="desktop-hover-preview pointer-events-none fixed bottom-6 right-6 z-40 w-56"
         >
           <div className="vellum-sheet relative rotate-1 rounded-[3px] p-2">
             <div className="tape-strip absolute left-1/2 top-0 z-20 h-4 w-20 -translate-x-1/2 -translate-y-2 -rotate-2" />
@@ -534,13 +567,13 @@ export function CardListView({
               <span className="photo-corner photo-corner-tr" />
               <span className="photo-corner photo-corner-bl" />
               <span className="photo-corner photo-corner-br" />
-              <CardImage src={hoveredCard.imageUri} alt={hoveredCard.name} />
+              <CardImage src={activeHoveredCard.imageUri} alt={activeHoveredCard.name} />
             </div>
             <p className="mt-1.5 truncate font-serif text-xs font-semibold text-[#241C14]">
-              {hoveredCard.name}
+              {activeHoveredCard.name}
             </p>
             <p className="font-typewriter text-[10px] uppercase text-[#6B5A48]">
-              {hoveredCard.setCode} #{hoveredCard.collectorNumber}
+              {activeHoveredCard.setCode} #{activeHoveredCard.collectorNumber}
             </p>
           </div>
         </div>

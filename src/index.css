@@ -309,6 +309,18 @@
 /* Photo-mount corner triangles framing card art */
 .photo-mount-wrap {
   position: relative;
+  isolation: isolate;
+}
+
+/* Floating desktop hover preview: only visible on wide screens with a fine hover-capable pointer */
+.desktop-hover-preview {
+  display: none;
+}
+
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .desktop-hover-preview {
+    display: block;
+  }
 }
 
 .photo-corner {

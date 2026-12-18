@@ -119,6 +119,17 @@ export function StocktakeView({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [confirmMarkAllOpen])
 
+  useEffect(() => {
+    if (!hoveredCard) return
+    const clearHover = () => setHoveredCard(null)
+    window.addEventListener('scroll', clearHover, { passive: true })
+    window.addEventListener('blur', clearHover)
+    return () => {
+      window.removeEventListener('scroll', clearHover)
+      window.removeEventListener('blur', clearHover)
+    }
+  }, [hoveredCard])
+
   const sharedLookup = useMemo(
     () => buildSharedLookupForDeck(allDecks, deck.id),
     [allDecks, deck.id],
@@ -250,8 +261,16 @@ export function StocktakeView({
     return items
   }, [deck.cards, sharedLookup])
 
+  const activeHoveredCard = useMemo(() => {
+    if (viewMode !== 'list' || !hoveredCard) return null
+    return visibleCards.find((c) => c.id === hoveredCard.id) ?? null
+  }, [viewMode, hoveredCard, visibleCards])
+
   const renderStocktakeListRows = (cards: DeckCard[]) => (
-    <div className="divide-y divide-dashed divide-[#6B5A48]/35">
+    <div
+      className="divide-y divide-dashed divide-[#6B5A48]/35"
+      onPointerLeave={() => setHoveredCard(null)}
+    >
       {cards.map((card) => {
         const isComplete = card.checkedCount >= card.quantity
         const sharedIn = card.isBasicLand ? [] : (sharedLookup.get(card.oracleId) ?? [])
@@ -262,8 +281,14 @@ export function StocktakeView({
           <div
             key={card.id}
             data-card-id={card.id}
-            onMouseEnter={() => setHoveredCard(card)}
-            onMouseLeave={() => setHoveredCard((cur) => (cur?.id === card.id ? null : cur))}
+            onPointerEnter={(e) => {
+              if (e.pointerType === 'mouse') setHoveredCard(card)
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') {
+                setHoveredCard((cur) => (cur?.id === card.id ? null : cur))
+              }
+            }}
             className={`flex items-center justify-between gap-3 px-3 py-2.5 transition-colors sm:px-4 ${
               isComplete ? 'bg-[#2D5A27]/[0.06]' : 'hover:bg-[#DFCFAF]/45'
             } ${isPulsing ? 'animate-ledger-pulse' : ''}`}
@@ -409,7 +434,7 @@ export function StocktakeView({
                   handleCardTap()
                 }
               }}
-              className={`vellum-sheet group relative flex cursor-pointer select-none flex-col overflow-hidden rounded-[3px] p-1.5 transition-all active:translate-x-[2px] active:translate-y-[2px] active:shadow-none focus:outline-none focus:ring-2 focus:ring-[#9B2226] ${
+              className={`vellum-sheet group relative isolate z-0 flex cursor-pointer select-none flex-col overflow-hidden rounded-[3px] p-1.5 transition-all active:translate-x-[2px] active:translate-y-[2px] active:shadow-none focus:outline-none focus:ring-2 focus:ring-[#9B2226] ${
                 isComplete ? 'border-[#2D5A27]' : ''
               } ${isPulsing ? 'animate-ledger-pulse' : ''}`}
             >
@@ -467,7 +492,7 @@ export function StocktakeView({
                       e.stopPropagation()
                       onSelectCard(card)
                     }}
-                    className={`paper-btn absolute z-20 rounded-[2px] px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                    className={`paper-btn absolute z-[16] rounded-[2px] px-1.5 py-0.5 text-[9px] font-bold uppercase ${
                       card.quantity > 1 ? 'left-1.5 top-1.5' : 'bottom-1.5 right-1.5'
                     }`}
                   >
@@ -1018,11 +1043,11 @@ export function StocktakeView({
         </div>
       )}
 
-      {/* Taped Floating Card Preview on Hover (List view on desktop) */}
-      {viewMode === 'list' && hoveredCard && (
+      {/* Taped Floating Card Preview on Hover (List view on desktop with fine hover pointer) */}
+      {activeHoveredCard && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed bottom-6 right-6 z-40 hidden w-56 lg:block"
+          className="desktop-hover-preview pointer-events-none fixed bottom-6 right-6 z-40 w-56"
         >
           <div className="vellum-sheet relative -rotate-1 rounded-[3px] p-2">
             <div className="tape-strip absolute left-1/2 top-0 z-20 h-4 w-20 -translate-x-1/2 -translate-y-2 rotate-2" />
@@ -1031,13 +1056,13 @@ export function StocktakeView({
               <span className="photo-corner photo-corner-tr" />
               <span className="photo-corner photo-corner-bl" />
               <span className="photo-corner photo-corner-br" />
-              <CardImage src={hoveredCard.imageUri} alt={hoveredCard.name} />
+              <CardImage src={activeHoveredCard.imageUri} alt={activeHoveredCard.name} />
             </div>
             <p className="mt-1.5 truncate font-serif text-xs font-semibold text-[#241C14]">
-              {hoveredCard.name}
+              {activeHoveredCard.name}
             </p>
             <p className="font-typewriter text-[10px] uppercase text-[#6B5A48]">
-              {hoveredCard.setCode} #{hoveredCard.collectorNumber}
+              {activeHoveredCard.setCode} #{activeHoveredCard.collectorNumber}
             </p>
           </div>
         </div>
