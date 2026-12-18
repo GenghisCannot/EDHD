@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Backpack,
   Check,
   ClipboardCheck,
+  Copy,
   FilePlus2,
   List,
   Pencil,
+  RotateCcw,
+  Tag,
   Trash2,
 } from 'lucide-react'
 import { useDisplayPrefs } from '../hooks/useDisplayPrefs'
 import { classifyPrimaryType } from '../lib/cardClassifier'
-import { buildSharedLookupForDeck, getDeckCardCounts } from '../lib/sharedCards'
+import { formatDecklistForExport } from '../lib/decklistExporter'
+import {
+  buildSharedLookupForDeck,
+  getDeckReadiness,
+} from '../lib/sharedCards'
 import type { Deck, DeckCard, NormalizedScryfallCard } from '../types/deck'
 import { CardListView } from './CardListView'
 import { CardPreviewModal } from './CardPreviewModal'
+import { StocktakeTriageModal } from './StocktakeTriageModal'
 import { StocktakeView } from './StocktakeView'
 import type { ToastAction } from './UndoToast'
 
@@ -47,6 +56,9 @@ type DeckDetailProps = {
   onDeleteDeck: (deckId: string) => void
   onOpenImportIntoDeck: () => void
   onOpenCannibalize: (deck: Deck) => void
+  onTogglePlayTonight: (deck: Deck) => void
+  onReclaimAllForDeck: (deck: Deck) => void
+  onStowInBinder: (fromDeckId: string, fromCardId: string, cardName: string) => void
   onTransferCopy: (params: {
     fromDeckId: string
     fromCardId: string
@@ -58,6 +70,15 @@ type DeckDetailProps = {
 
 export type { ToastAction }
 
+const SLEEVE_PRESETS = [
+  'Matte Black',
+  'Matte Ivory',
+  'Matte Petrol',
+  'Matte Crimson',
+  'Matte Emerald',
+  'Matte Slate',
+]
+
 export function DeckDetail({
   deck,
   allDecks,
@@ -68,6 +89,9 @@ export function DeckDetail({
   onDeleteDeck,
   onOpenImportIntoDeck,
   onOpenCannibalize,
+  onTogglePlayTonight,
+  onReclaimAllForDeck,
+  onStowInBinder,
   onTransferCopy,
   onShowToast,
 }: DeckDetailProps) {
@@ -75,9 +99,12 @@ export function DeckDetail({
   const { viewMode, setViewMode, sortMode, setSortMode } = useDisplayPrefs()
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(deck.name)
+  const [editingSleeve, setEditingSleeve] = useState(false)
+  const [draftSleeve, setDraftSleeve] = useState(deck.sleeveColor ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
   const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null)
+  const [triageOpen, setTriageOpen] = useState(false)
 
   const undoStackRef = useRef<StocktakeUndoEntry[]>([])
   const deckRef = useRef<Deck>(deck)
@@ -87,7 +114,7 @@ export function DeckDetail({
     deckRef.current = deck
   }, [deck])
 
-  const counts = useMemo(() => getDeckCardCounts(deck), [deck])
+  const readiness = useMemo(() => getDeckReadiness(deck, allDecks), [deck, allDecks])
   const sharedLookup = useMemo(
     () => buildSharedLookupForDeck(allDecks, deck.id),
     [allDecks, deck.id],
@@ -132,7 +159,6 @@ export function DeckDetail({
     [focusAndPulseCard, onSaveDebounced, onShowToast],
   )
 
-  // Global Ctrl+Z / Cmd+Z shortcut while in Stocktake mode
   useEffect(() => {
     if (mode !== 'stocktake') return
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -162,28 +188,67 @@ export function DeckDetail({
     onSaveImmediate({ ...deck, name: trimmed })
   }
 
+  const handleSleeveSave = (value: string) => {
+    const trimmed = value.trim()
+    setEditingSleeve(false)
+    setDraftSleeve(trimmed)
+    const nextDeck: Deck = { ...deck }
+    if (trimmed) {
+      nextDeck.sleeveColor = trimmed
+    } else {
+      delete nextDeck.sleeveColor
+    }
+    onSaveImmediate(nextDeck)
+    onShowToast(trimmed ? `Sleeves set to "${trimmed}"` : 'Cleared sleeve color')
+  }
+
+  const handleCopyMoxfield = async () => {
+    const text = formatDecklistForExport(deck)
+    try {
+      await navigator.clipboard.writeText(text)
+      onShowToast(`Copied ${readiness.total}-card list in Moxfield format`)
+    } catch {
+      onShowToast('Clipboard unavailable — use Export JSON in the header')
+    }
+  }
+
   const handleStatusClick = () => {
     if (deck.status === 'inactive') {
       onOpenCannibalize(deck)
     } else {
-      onSaveImmediate({ ...deck, status: 'inactive' })
+      onSaveImmediate({ ...deck, status: 'inactive', playTonight: false })
       onShowToast(`Shelved ${deck.name} as Inactive`, {
         onUndo: () => onSaveImmediate(deck),
       })
     }
   }
 
-  const handleAddCard = (card: NormalizedScryfallCard) => {
+  const handleAddCardInternal = (card: NormalizedScryfallCard, checkedByDefault: boolean) => {
+    const nowIso = new Date().toISOString()
     const existing = deck.cards.find((c) => c.oracleId === card.oracleId)
     if (existing) {
       const updatedCards = deck.cards.map((c) =>
-        c.id === existing.id ? { ...c, quantity: c.quantity + 1 } : c,
+        c.id === existing.id
+          ? {
+              ...c,
+              quantity: c.quantity + 1,
+              checkedCount: checkedByDefault
+                ? Math.min(c.quantity + 1, c.checkedCount + 1)
+                : c.checkedCount,
+              ...(card.priceUsd !== undefined ? { priceUsd: card.priceUsd } : {}),
+            }
+          : c,
       )
-      onSaveImmediate({ ...deck, cards: updatedCards })
-      onShowToast(`Increased ${card.name} to ${existing.quantity + 1}×`, {
-        thumbnailUri: card.imageUri,
-        cardName: card.name,
-      })
+      onSaveImmediate({ ...deck, cards: updatedCards, listEditedAt: nowIso })
+      onShowToast(
+        checkedByDefault
+          ? `Added & tallied ${card.name} (${existing.quantity + 1}×)`
+          : `Increased ${card.name} to ${existing.quantity + 1}×`,
+        {
+          thumbnailUri: card.imageUri,
+          cardName: card.name,
+        },
+      )
       return
     }
 
@@ -196,21 +261,26 @@ export function DeckDetail({
       primaryType: card.primaryType,
       isBasicLand: card.isBasicLand,
       quantity: 1,
-      checkedCount: 0,
+      checkedCount: checkedByDefault ? 1 : 0,
       imageUri: card.imageUri,
       setCode: card.setCode,
       collectorNumber: card.collectorNumber,
     }
     if (card.backImageUri) newCard.backImageUri = card.backImageUri
+    if (card.priceUsd !== undefined) newCard.priceUsd = card.priceUsd
 
     onSaveImmediate({
       ...deck,
       cards: [...deck.cards, newCard],
+      listEditedAt: nowIso,
     })
-    onShowToast(`Added ${card.name}`, {
-      thumbnailUri: card.imageUri,
-      cardName: card.name,
-    })
+    onShowToast(
+      checkedByDefault ? `Added & tallied ${card.name}` : `Added ${card.name}`,
+      {
+        thumbnailUri: card.imageUri,
+        cardName: card.name,
+      },
+    )
   }
 
   const handleToggleCommander = (cardId: string) => {
@@ -247,7 +317,11 @@ export function DeckDetail({
         ? { ...c, quantity: clampedQty, checkedCount: Math.min(c.checkedCount, clampedQty) }
         : c,
     )
-    onSaveImmediate({ ...deck, cards: nextCards })
+    onSaveImmediate({
+      ...deck,
+      cards: nextCards,
+      listEditedAt: new Date().toISOString(),
+    })
   }
 
   const handleSelectPrinting = (cardId: string, printing: NormalizedScryfallCard) => {
@@ -264,6 +338,9 @@ export function DeckDetail({
         next.backImageUri = printing.backImageUri
       } else {
         delete next.backImageUri
+      }
+      if (printing.priceUsd !== undefined) {
+        next.priceUsd = printing.priceUsd
       }
       return next
     })
@@ -282,8 +359,9 @@ export function DeckDetail({
       ...deck,
       commanderIds: deck.commanderIds.filter((id) => id !== cardId),
       cards: deck.cards.filter((c) => c.id !== cardId),
+      listEditedAt: new Date().toISOString(),
     })
-    onShowToast(`Removed ${removed.name}`, {
+    onShowToast(`Cut ${removed.name} from list`, {
       thumbnailUri: removed.imageUri,
       cardName: removed.name,
       onUndo: () => onSaveImmediate(prevDeck),
@@ -348,21 +426,29 @@ export function DeckDetail({
       cards: deck.cards.map((c) => ({ ...c, checkedCount: c.quantity })),
       lastStocktakedAt: nowIso,
     })
-    onShowToast(`Stamped all ${counts.total} cards as stocktaked`, {
+    onShowToast(`Stamped all ${readiness.total} cards as stocktaked`, {
       onUndo: () => onSaveImmediate(prevDeck),
     })
   }
 
-  const handleCompleteStocktake = () => {
+  const commitStocktakeStamp = () => {
     onSaveImmediate({
       ...deck,
       lastStocktakedAt: new Date().toISOString(),
     })
     onShowToast(
-      counts.missing === 0
-        ? `Stocktake stamped — all ${counts.total} cards verified!`
-        : `Stocktake stamped (${counts.checked}/${counts.total} tallied, ${counts.missing} missing)`,
+      readiness.missing === 0
+        ? `Stocktake stamped — all ${readiness.total} cards verified!`
+        : `Stocktake stamped (${readiness.checked}/${readiness.total} tallied, ${readiness.missing} missing)`,
     )
+  }
+
+  const handleSaveStocktakeClick = () => {
+    if (readiness.missing > 0) {
+      setTriageOpen(true)
+    } else {
+      commitStocktakeStamp()
+    }
   }
 
   const isInactive = deck.status === 'inactive'
@@ -370,7 +456,7 @@ export function DeckDetail({
   return (
     <div className="space-y-5">
       {/* Archivist Deck Folio Header */}
-      <div className="flex flex-col gap-3 border-b-2 border-[#241C14] pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 border-b-2 border-[#241C14] pb-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex min-w-0 items-start gap-3">
           <button
             id="back-to-decks-btn"
@@ -382,7 +468,7 @@ export function DeckDetail({
             <ArrowLeft className="h-4 w-4" />
           </button>
 
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-1.5">
             {editingName ? (
               <form
                 onSubmit={(e) => {
@@ -426,11 +512,14 @@ export function DeckDetail({
               </div>
             )}
 
-            <div className="mt-1 flex flex-wrap items-center gap-2 font-typewriter text-xs text-[#6B5A48]">
-              <span className="font-bold tabular-nums text-[#241C14]">{counts.total} CARDS</span>
+            {/* Status, Readiness, Stale & Sleeve Color Metadata Row */}
+            <div className="flex flex-wrap items-center gap-2 font-typewriter text-xs text-[#6B5A48]">
+              <span className="font-bold tabular-nums text-[#241C14]">
+                {readiness.total} CARDS
+              </span>
               <span>·</span>
               <span className="tabular-nums">
-                {counts.checked}/{counts.total} TALLIED
+                {readiness.checked}/{readiness.total} TALLIED
               </span>
               <span>·</span>
               <button
@@ -442,6 +531,97 @@ export function DeckDetail({
               >
                 {isInactive ? 'INACTIVE · ACTIVATE' : 'ACTIVE'}
               </button>
+
+              {!isInactive && (
+                <span
+                  className={`px-2 py-0.5 text-[10px] ${
+                    readiness.isPlayReady ? 'rubber-stamp-green' : 'rubber-stamp-crimson'
+                  }`}
+                >
+                  {readiness.isPlayReady
+                    ? 'PLAY READY ✓'
+                    : `NOT READY · MISSING ${readiness.missing}`}
+                </span>
+              )}
+
+              {readiness.isListEditedSinceTally && (
+                <span className="rounded-[2px] border border-[#9B2226]/50 bg-[#DFCFAF] px-1.5 py-0.5 text-[10px] font-bold text-[#9B2226]">
+                  LIST EDITED SINCE TALLY
+                </span>
+              )}
+            </div>
+
+            {/* Inline Sleeve Color Tag & Quick Reclaim */}
+            <div className="flex flex-wrap items-center gap-2">
+              {editingSleeve ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    handleSleeveSave(draftSleeve)
+                  }}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <input
+                    id="sleeve-color-input"
+                    type="text"
+                    autoFocus
+                    value={draftSleeve}
+                    onChange={(e) => setDraftSleeve(e.target.value)}
+                    placeholder="e.g. Matte Petrol"
+                    className="ruled-input w-40 py-0.5 text-xs"
+                  />
+                  <button
+                    id="save-sleeve-color-btn"
+                    type="submit"
+                    className="paper-btn paper-btn-botanical rounded-[2px] px-2 py-0.5 text-[10px] font-bold"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingSleeve(false)}
+                    className="paper-btn paper-btn-manila rounded-[2px] px-2 py-0.5 text-[10px] font-bold"
+                  >
+                    Cancel
+                  </button>
+                  <div className="flex w-full flex-wrap gap-1 pt-1">
+                    {SLEEVE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => handleSleeveSave(preset)}
+                        className="rounded-[2px] border border-[#6B5A48]/50 bg-[#F5EEDB] px-1.5 py-0.5 font-typewriter text-[10px] text-[#241C14] hover:bg-[#DFCFAF]"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </form>
+              ) : (
+                <button
+                  id="edit-sleeve-color-btn"
+                  type="button"
+                  onClick={() => {
+                    setDraftSleeve(deck.sleeveColor ?? '')
+                    setEditingSleeve(true)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-[#6B5A48]/50 bg-[#F5EEDB]/85 px-2 py-0.5 font-typewriter text-[11px] font-bold text-[#6B5A48] hover:border-[#241C14] hover:text-[#241C14]"
+                >
+                  <Tag className="h-3 w-3" />
+                  {deck.sleeveColor ? `Sleeves: ${deck.sleeveColor}` : '+ Set Sleeve Color'}
+                </button>
+              )}
+
+              {readiness.reclaimableItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onReclaimAllForDeck(deck)}
+                  className="paper-btn paper-btn-crimson inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[10px] font-bold"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reclaim {readiness.reclaimableItems.length} Borrowed
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -479,11 +659,34 @@ export function DeckDetail({
 
           <button
             type="button"
+            onClick={() => onTogglePlayTonight(deck)}
+            className={`paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-xs font-bold ${
+              deck.playTonight ? 'paper-btn-botanical' : 'paper-btn-manila'
+            }`}
+          >
+            <Backpack className="h-3.5 w-3.5" />
+            {deck.playTonight ? "Tonight's Bag ✓" : 'Game Night'}
+          </button>
+
+          <button
+            id="copy-moxfield-list-btn"
+            type="button"
+            onClick={() => void handleCopyMoxfield()}
+            title="Copy physical decklist in Moxfield/Archidekt text format"
+            className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-xs font-bold"
+          >
+            <Copy className="h-3.5 w-3.5 text-[#6B5A48]" />
+            Copy List
+          </button>
+
+          <button
+            id="import-into-deck-btn"
+            type="button"
             onClick={onOpenImportIntoDeck}
-            className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-xs font-bold"
+            className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] px-2.5 py-1.5 text-xs font-bold"
           >
             <FilePlus2 className="h-3.5 w-3.5 text-[#6B5A48]" />
-            Import List
+            Diff / Import
           </button>
 
           {confirmDelete ? (
@@ -530,9 +733,10 @@ export function DeckDetail({
           onChangeSortMode={setSortMode}
           highlightedCardId={highlightedCardId}
           onUpdateCardChecked={handleUpdateCardChecked}
+          onAddFoundCard={(card) => handleAddCardInternal(card, true)}
           onResetAllCounts={handleResetAllCounts}
           onMarkAllStocktaked={handleMarkAllStocktaked}
-          onCompleteStocktake={handleCompleteStocktake}
+          onCompleteStocktake={handleSaveStocktakeClick}
           onSelectCard={(card) => setSelectedCardId(card.id)}
           onPullFromOtherDeck={(fromDeckId, fromCardId, toCardId, cardName, fromDeckName) => {
             const ok = onTransferCopy({
@@ -566,8 +770,39 @@ export function DeckDetail({
           onChangeViewMode={setViewMode}
           sortMode={sortMode}
           onChangeSortMode={setSortMode}
-          onAddCard={handleAddCard}
+          onAddCard={(card) => handleAddCardInternal(card, false)}
           onSelectCard={(card) => setSelectedCardId(card.id)}
+        />
+      )}
+
+      {/* End-of-Stocktake Missing Cards Triage Slip */}
+      {triageOpen && (
+        <StocktakeTriageModal
+          deckName={deck.name}
+          checkedCount={readiness.checked}
+          totalCount={readiness.total}
+          missingItems={readiness.missingItems}
+          onPullCard={(item) => {
+            if (!item.bestSource) return
+            const ok = onTransferCopy({
+              fromDeckId: item.bestSource.deckId,
+              fromCardId: item.bestSource.cardId,
+              toDeckId: deck.id,
+              toCardId: item.card.id,
+            })
+            if (ok) {
+              onShowToast(`Pulled ${item.card.name} from ${item.bestSource.deckName}`, {
+                thumbnailUri: item.card.imageUri,
+                cardName: item.card.name,
+              })
+            }
+          }}
+          onCutCard={(cardId) => handleRemoveCard(cardId)}
+          onStampAndClose={() => {
+            setTriageOpen(false)
+            commitStocktakeStamp()
+          }}
+          onClose={() => setTriageOpen(false)}
         />
       )}
 
@@ -584,6 +819,9 @@ export function DeckDetail({
           onChangeQuantity={handleChangeQuantity}
           onSelectPrinting={handleSelectPrinting}
           onRemoveCard={handleRemoveCard}
+          onStowInBinder={(cardId) => {
+            onStowInBinder(deck.id, cardId, selectedCard.name)
+          }}
           onTransferFromOtherDeck={(fromDeckId, fromCardId) => {
             const ok = onTransferCopy({
               fromDeckId,

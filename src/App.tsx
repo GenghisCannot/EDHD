@@ -3,15 +3,16 @@ import { AlertCircle, CloudUpload, X } from 'lucide-react'
 import { CannibalizeDrawer } from './components/CannibalizeDrawer'
 import { DeckDetail, type DeckDetailMode } from './components/DeckDetail'
 import { DeckGrid } from './components/DeckGrid'
+import { GameNightDrawer } from './components/GameNightDrawer'
 import { Header, type AppTab } from './components/Header'
 import { ImportBackupModal } from './components/ImportBackupModal'
 import { ImportDeckModal } from './components/ImportDeckModal'
-import { SharedCardsView } from './components/SharedCardsView'
+import { SharedCardsView, type SharedSubTab } from './components/SharedCardsView'
 import { UndoToast, type ToastAction } from './components/UndoToast'
 import { useAuth } from './hooks/useAuth'
 import { useDecks } from './hooks/useDecks'
 import { parseBackupJson, triggerJsonDownload } from './lib/backup'
-import { buildSharedCardGroups } from './lib/sharedCards'
+import { buildSharedCardGroups, getDeckReadiness } from './lib/sharedCards'
 import type { Deck } from './types/deck'
 
 export default function App() {
@@ -28,6 +29,9 @@ export default function App() {
     saveDeckDebounced,
     deleteDeck,
     transferCopy,
+    executeTransfers,
+    stowInBinder,
+    stowCutCardsInBinder,
     activateAndCannibalize,
     replaceAllDecks,
     mergeImportedDecks,
@@ -35,9 +39,11 @@ export default function App() {
   } = useDecks(auth.user)
 
   const [activeTab, setActiveTab] = useState<AppTab>('decks')
+  const [sharedInitialSubTab, setSharedInitialSubTab] = useState<SharedSubTab>('prep')
   const [openDeckId, setOpenDeckId] = useState<string | null>(null)
   const [openDeckMode, setOpenDeckMode] = useState<DeckDetailMode>('list')
   const [cannibalizeDeckId, setCannibalizeDeckId] = useState<string | null>(null)
+  const [gameNightOpen, setGameNightOpen] = useState(false)
   const [importModalTargetDeckId, setImportModalTargetDeckId] = useState<string | null | undefined>(
     undefined,
   )
@@ -81,9 +87,10 @@ export default function App() {
 
   const sharedCardCount = useMemo(() => buildSharedCardGroups(decks).length, [decks])
 
-  const handleSelectTab = (tab: AppTab) => {
+  const handleSelectTab = (tab: AppTab, subTab?: SharedSubTab) => {
     void flushPendingWrites()
     setOpenDeckId(null)
+    if (subTab) setSharedInitialSubTab(subTab)
     setActiveTab(tab)
   }
 
@@ -93,6 +100,47 @@ export default function App() {
     setOpenDeckId(deckId)
     setActiveTab('decks')
   }
+
+  const handleTogglePlayTonight = useCallback(
+    (deck: Deck) => {
+      const nextTonight = !deck.playTonight
+      saveDeckImmediate({
+        ...deck,
+        playTonight: nextTonight,
+        // Nominating an inactive deck for tonight promotes it to active? No — keep status intact so user stays in control!
+      })
+      showToast(
+        nextTonight
+          ? `Packed ${deck.name} into Tonight's Bag`
+          : `Benched ${deck.name} for tonight`,
+        { onUndo: () => saveDeckImmediate(deck) },
+      )
+    },
+    [saveDeckImmediate, showToast],
+  )
+
+  const handleReclaimAllForDeck = useCallback(
+    (deck: Deck) => {
+      const readiness = getDeckReadiness(deck, decks)
+      const transfers = readiness.reclaimableItems
+        .filter((item) => item.bestSource !== null)
+        .map((item) => ({
+          fromDeckId: item.bestSource!.deckId,
+          fromCardId: item.bestSource!.cardId,
+          toDeckId: deck.id,
+          toCardId: item.card.id,
+        }))
+
+      if (transfers.length === 0) return
+      const moved = executeTransfers(transfers)
+      if (moved > 0) {
+        showToast(
+          `Reclaimed ${moved} borrowed staple${moved === 1 ? '' : 's'} back into ${deck.name}`,
+        )
+      }
+    },
+    [decks, executeTransfers, showToast],
+  )
 
   const handleCreateEmptyDeck = () => {
     const now = new Date().toISOString()
@@ -147,7 +195,7 @@ export default function App() {
 
       <Header
         activeTab={activeTab}
-        onSelectTab={handleSelectTab}
+        onSelectTab={(tab) => handleSelectTab(tab)}
         sharedCount={sharedCardCount}
         user={auth.user}
         authLoading={auth.loading}
@@ -229,9 +277,22 @@ export default function App() {
           </div>
         ) : activeTab === 'shared' ? (
           <SharedCardsView
+            key={sharedInitialSubTab}
             decks={decks}
+            initialSubTab={sharedInitialSubTab}
             onTransferCopy={transferCopy}
+            onRemoveFromBinder={(binderDeck, cardId, cardName) => {
+              const prevBinder = binderDeck
+              saveDeckImmediate({
+                ...binderDeck,
+                cards: binderDeck.cards.filter((c) => c.id !== cardId),
+              })
+              showToast(`Removed ${cardName} from Staple Binder`, {
+                onUndo: () => saveDeckImmediate(prevBinder),
+              })
+            }}
             onOpenDeck={(deckId) => handleOpenDeck(deckId, 'list')}
+            onOpenGameNightDrawer={() => setGameNightOpen(true)}
             onShowToast={showToast}
           />
         ) : openDeck ? (
@@ -253,6 +314,14 @@ export default function App() {
             }}
             onOpenImportIntoDeck={() => setImportModalTargetDeckId(openDeck.id)}
             onOpenCannibalize={(deck) => setCannibalizeDeckId(deck.id)}
+            onTogglePlayTonight={handleTogglePlayTonight}
+            onReclaimAllForDeck={handleReclaimAllForDeck}
+            onStowInBinder={(fromDeckId, fromCardId, cardName) => {
+              const ok = stowInBinder(fromDeckId, fromCardId)
+              if (ok) {
+                showToast(`Stowed ${cardName} in Staple Binder`)
+              }
+            }}
             onTransferCopy={transferCopy}
             onShowToast={showToast}
           />
@@ -263,16 +332,34 @@ export default function App() {
             onCreateEmptyDeck={handleCreateEmptyDeck}
             onOpenImportModal={() => setImportModalTargetDeckId(null)}
             onShelveDeck={(deck) => {
-              saveDeckImmediate({ ...deck, status: 'inactive' })
+              saveDeckImmediate({ ...deck, status: 'inactive', playTonight: false })
               showToast(`Shelved ${deck.name} as Inactive`, {
                 onUndo: () => saveDeckImmediate(deck),
               })
             }}
             onOpenCannibalize={(deck) => setCannibalizeDeckId(deck.id)}
-            onOpenSharedTab={() => setActiveTab('shared')}
+            onTogglePlayTonight={handleTogglePlayTonight}
+            onOpenGameNightDrawer={() => setGameNightOpen(true)}
+            onReclaimAllForDeck={handleReclaimAllForDeck}
+            onOpenSharedTab={(subTab) => handleSelectTab('shared', subTab ?? 'all')}
           />
         )}
       </main>
+
+      {/* Game Night Bag & Unified Pull Manifest Drawer */}
+      {gameNightOpen && (
+        <GameNightDrawer
+          decks={decks}
+          onClose={() => setGameNightOpen(false)}
+          onTogglePlayTonight={handleTogglePlayTonight}
+          onExecuteTransfers={(transfers, label) => {
+            const count = executeTransfers(transfers)
+            if (count > 0) {
+              showToast(label)
+            }
+          }}
+        />
+      )}
 
       {/* Perforated Manila Transfer Manifest Drawer (Activate & Cannibalize) */}
       {cannibalizeDeck && (
@@ -298,21 +385,26 @@ export default function App() {
         />
       )}
 
-      {/* Bulk Decklist Paste Import Modal */}
+      {/* Bulk Decklist Paste / Smart Diff Import Modal */}
       {importModalTargetDeckId !== undefined && (
         <ImportDeckModal
           existingDecks={decks}
           targetDeck={importModalTargetDeck}
           onClose={() => setImportModalTargetDeckId(undefined)}
-          onCompleteImport={(importedDeck, duplicateCount) => {
+          onCompleteImport={(importedDeck, duplicateCount, cutCardsToStow) => {
             saveDeckImmediate(importedDeck)
+            let stowed = 0
+            if (cutCardsToStow && cutCardsToStow.length > 0) {
+              stowed = stowCutCardsInBinder(cutCardsToStow)
+            }
             setOpenDeckMode('list')
             setOpenDeckId(importedDeck.id)
-            const dupSuffix =
-              duplicateCount > 0 ? ` · ${duplicateCount} shared with other folios` : ''
-            showToast(
-              `Imported ${importedDeck.name} (${importedDeck.cards.reduce((s, c) => s + c.quantity, 0)} cards${dupSuffix})`,
-            )
+            const parts: string[] = [
+              `${importedDeck.cards.reduce((s, c) => s + c.quantity, 0)} cards`,
+            ]
+            if (duplicateCount > 0) parts.push(`${duplicateCount} shared`)
+            if (stowed > 0) parts.push(`${stowed} cut stowed in Binder`)
+            showToast(`Updated ${importedDeck.name} (${parts.join(' · ')})`)
           }}
         />
       )}

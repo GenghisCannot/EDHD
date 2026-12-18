@@ -21,6 +21,8 @@ export const PRIMARY_TYPE_ORDER: readonly PrimaryType[] = [
   'Land',
 ] as const
 
+export const STAPLE_BINDER_DECK_ID = 'edhd-staple-binder'
+
 export type DeckCard = {
   id: string
   oracleId: string // matches shared cards across decks
@@ -35,6 +37,7 @@ export type DeckCard = {
   backImageUri?: string
   setCode: string
   collectorNumber: string
+  priceUsd?: number // cached from Scryfall prices.usd / usd_foil
 }
 
 export type DeckStatus = 'active' | 'inactive'
@@ -47,6 +50,10 @@ export type Deck = {
   cards: DeckCard[]
   lastStocktakedAt: string | null
   updatedAt: string
+  playTonight?: boolean // nominated for tonight's Game Night Bag
+  sleeveColor?: string // optional physical sleeve color for direct-swap detection
+  listEditedAt?: string | null // tracks list edits after lastStocktakedAt
+  isBinder?: boolean // marks the virtual Staple Binder unassigned pool
 }
 
 export type NormalizedScryfallCard = {
@@ -61,6 +68,7 @@ export type NormalizedScryfallCard = {
   setCode: string
   collectorNumber: string
   setName?: string
+  priceUsd?: number
 }
 
 export type ParsedDeckLine = {

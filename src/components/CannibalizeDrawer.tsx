@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, CheckSquare, Square, X } from 'lucide-react'
 import {
   buildCannibalizePlan,
+  formatUsd,
   type ActivationTransferItem,
   type CannibalizeSource,
 } from '../lib/sharedCards'
@@ -65,6 +66,7 @@ export function CannibalizeDrawer({
       targetCardId: string
       cardName: string
       imageUri: string
+      priceUsd?: number
       eligibleSources: CannibalizeSource[]
       chosenSource: CannibalizeSource
     }> = []
@@ -73,6 +75,7 @@ export function CannibalizeDrawer({
       targetCardId: string
       cardName: string
       imageUri: string
+      priceUsd?: number
       sources: CannibalizeSource[]
     }> = []
 
@@ -91,6 +94,7 @@ export function CannibalizeDrawer({
           targetCardId: slot.targetCardId,
           cardName: slot.cardName,
           imageUri: slot.imageUri,
+          priceUsd: slot.priceUsd,
           eligibleSources: eligible,
           chosenSource: chosen,
         })
@@ -101,6 +105,7 @@ export function CannibalizeDrawer({
             targetCardId: slot.targetCardId,
             cardName: slot.cardName,
             imageUri: slot.imageUri,
+            priceUsd: slot.priceUsd,
             sources: remainingSources,
           })
         }
@@ -268,6 +273,8 @@ export function CannibalizeDrawer({
               <div className="mt-2 divide-y divide-dashed divide-[#6B5A48]/40">
                 {scheduledTransfers.map((item) => {
                   const hasDuplicateOverlap = item.eligibleSources.length > 1
+                  const priceLabel = formatUsd(item.priceUsd)
+                  const sleeveMatch = item.chosenSource.sleeveMatch
                   return (
                     <div key={item.targetCardId} className="py-2.5">
                       <div className="flex items-center justify-between gap-2.5">
@@ -276,9 +283,16 @@ export function CannibalizeDrawer({
                             <CardImage src={item.imageUri} alt={item.cardName} compact />
                           </div>
                           <div className="min-w-0">
-                            <p className="truncate font-serif text-sm font-semibold text-[#241C14]">
-                              {item.cardName}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-serif text-sm font-semibold text-[#241C14]">
+                                {item.cardName}
+                              </p>
+                              {priceLabel && (
+                                <span className="rounded-[2px] border border-[#241C14]/35 bg-[#DFCFAF] px-1 py-0.2 font-typewriter text-[10px] font-bold text-[#241C14]">
+                                  {priceLabel}
+                                </span>
+                              )}
+                            </div>
                             <p className="font-typewriter text-[11px] text-[#6B5A48]">
                               Pull from{' '}
                               <span className="font-bold text-[#9B2226]">
@@ -287,6 +301,17 @@ export function CannibalizeDrawer({
                               ({item.chosenSource.setCode.toUpperCase()} #
                               {item.chosenSource.collectorNumber})
                             </p>
+                            {sleeveMatch.kind !== 'unknown' && (
+                              <span
+                                className={`mt-0.5 inline-block rounded-[2px] px-1.5 py-0.2 font-typewriter text-[9px] font-bold ${
+                                  sleeveMatch.kind === 'same'
+                                    ? 'border border-[#2D5A27] bg-[#2D5A27]/12 text-[#2D5A27]'
+                                    : 'border border-[#6B5A48] bg-[#DFCFAF] text-[#241C14]'
+                                }`}
+                              >
+                                {sleeveMatch.label}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <ArrowRight className="h-4 w-4 shrink-0 text-[#2D5A27]" />

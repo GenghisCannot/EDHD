@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftRight,
+  BookMarked,
   Check,
   Crown,
   Loader2,
@@ -12,7 +13,11 @@ import {
   X,
 } from 'lucide-react'
 import { scryfallClient } from '../lib/scryfall'
-import type { SharedCardPlacement } from '../lib/sharedCards'
+import {
+  formatUsd,
+  getSleeveMatchStatus,
+  type SharedCardPlacement,
+} from '../lib/sharedCards'
 import type { Deck, DeckCard, NormalizedScryfallCard } from '../types/deck'
 import { CardImage } from './CardImage'
 
@@ -25,6 +30,7 @@ type CardPreviewModalProps = {
   onChangeQuantity: (cardId: string, nextQty: number) => void
   onSelectPrinting: (cardId: string, printing: NormalizedScryfallCard) => void
   onRemoveCard: (cardId: string) => void
+  onStowInBinder: (cardId: string) => void
   onTransferFromOtherDeck: (fromDeckId: string, fromCardId: string) => void
   onTransferToOtherDeck: (toDeckId: string, toCardId: string) => void
 }
@@ -38,6 +44,7 @@ export function CardPreviewModal({
   onChangeQuantity,
   onSelectPrinting,
   onRemoveCard,
+  onStowInBinder,
   onTransferFromOtherDeck,
   onTransferToOtherDeck,
 }: CardPreviewModalProps) {
@@ -51,6 +58,7 @@ export function CardPreviewModal({
   const isCommander = deck.commanderIds.includes(card.id)
   const canSetCommander = isCommander || deck.commanderIds.length < 2
   const activeImage = showingBack && card.backImageUri ? card.backImageUri : card.imageUri
+  const priceLabel = formatUsd(card.priceUsd)
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -138,6 +146,11 @@ export function CardPreviewModal({
                 <span className="rounded-[2px] border border-[#241C14] bg-[#DFCFAF] px-2 py-0.5 font-typewriter text-[11px] font-bold uppercase text-[#241C14]">
                   {card.setCode || '???'} #{card.collectorNumber || '—'}
                 </span>
+                {priceLabel && (
+                  <span className="rounded-[2px] border border-[#2D5A27] bg-[#2D5A27]/12 px-2 py-0.5 font-typewriter text-[11px] font-bold text-[#2D5A27]">
+                    {priceLabel}
+                  </span>
+                )}
                 <span className="rounded-[2px] border border-[#6B5A48]/60 bg-[#E6DAC3] px-2 py-0.5 font-typewriter text-[11px] text-[#6B5A48]">
                   {card.primaryType}
                 </span>
@@ -222,6 +235,18 @@ export function CardPreviewModal({
                 {showPrintings ? 'Hide Printings' : 'Change Printing'}
               </button>
 
+              {!card.isBasicLand && !deck.isBinder && card.checkedCount > 0 && (
+                <button
+                  id="stow-in-binder-btn"
+                  type="button"
+                  onClick={() => onStowInBinder(card.id)}
+                  className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] border-[#2D5A27] px-3 py-2 text-xs font-bold text-[#2D5A27]"
+                >
+                  <BookMarked className="h-3.5 w-3.5" />
+                  Stow in Binder
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -240,7 +265,7 @@ export function CardPreviewModal({
               <div className="rounded-[2px] border border-dashed border-[#9B2226] bg-[#DFCFAF]/75 p-3.5">
                 <div className="flex items-center gap-1.5 font-typewriter text-xs font-bold uppercase text-[#9B2226]">
                   <ArrowLeftRight className="h-3.5 w-3.5" />
-                  Shared across {otherDeckPlacements.length + 1} folios
+                  Shared across {otherDeckPlacements.length + 1} folios / binder
                 </div>
                 <div className="mt-2.5 space-y-2">
                   {otherDeckPlacements.map((other) => {
@@ -248,6 +273,11 @@ export function CardPreviewModal({
                       other.checkedCount > 0 && card.checkedCount < card.quantity
                     const canSend =
                       card.checkedCount > 0 && other.checkedCount < other.quantity
+                    const sleeveMatch = getSleeveMatchStatus(
+                      other.sleeveColor,
+                      deck.sleeveColor,
+                      other.isBinder,
+                    )
                     return (
                       <div
                         key={`${other.deckId}:${other.cardId}`}
@@ -257,9 +287,21 @@ export function CardPreviewModal({
                           <span className="block truncate font-serif text-sm font-semibold text-[#241C14]">
                             {other.deckName}
                           </span>
-                          <span className="font-typewriter text-[11px] tabular-nums text-[#6B5A48]">
-                            {other.checkedCount}/{other.quantity} tallied · {other.deckStatus}
+                          <span className="font-typewriter text-[10px] tabular-nums text-[#6B5A48]">
+                            {other.checkedCount}/{other.quantity} tallied ·{' '}
+                            {other.isBinder ? 'Binder' : other.deckStatus}
                           </span>
+                          {sleeveMatch.kind !== 'unknown' && (
+                            <span
+                              className={`ml-1.5 inline-block rounded-[2px] px-1 font-typewriter text-[9px] font-bold ${
+                                sleeveMatch.kind === 'same'
+                                  ? 'bg-[#2D5A27]/12 text-[#2D5A27]'
+                                  : 'bg-[#DFCFAF] text-[#241C14]'
+                              }`}
+                            >
+                              {sleeveMatch.label}
+                            </span>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           {canPull && (

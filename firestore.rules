@@ -37,12 +37,22 @@ service cloud.firestore {
     //         - backImageUri: string (optional, http(s) URL <= 500 chars)
     //         - setCode: string (required, 0..32 chars)
     //         - collectorNumber: string (required, 0..32 chars)
+    //         - priceUsd: number (optional, int or float, 0..1000000)
     //   - lastStocktakedAt: string | null (optional/nullable, ISO 8601 date string <= 64 chars)
     //       ISO 8601 timestamp string of the last completed stocktake, or null if never stocktaked.
     //       Note: Regex validates ISO 8601 format only, not logical calendar validity.
     //   - updatedAt: string (required, ISO 8601 date string <= 64 chars)
     //       ISO 8601 timestamp string of the last update to the deck.
     //       Note: Regex validates ISO 8601 format only, not logical calendar validity.
+    //   - playTonight: bool (optional)
+    //       Whether the deck is nominated for tonight's Game Night Bag.
+    //   - sleeveColor: string (optional, 1..64 chars)
+    //       Optional physical sleeve color label for direct-swap detection.
+    //   - listEditedAt: string | null (optional/nullable, ISO 8601 date string <= 64 chars)
+    //       ISO 8601 timestamp string tracking list edits after lastStocktakedAt, or null.
+    //       Note: Regex validates ISO 8601 format only, not logical calendar validity.
+    //   - isBinder: bool (optional)
+    //       Marks the virtual Staple Binder unassigned pool.
     //
     // Access Model:
     //   - Strictly owner-only: only the authenticated user whose request.auth.uid
@@ -136,7 +146,8 @@ service cloud.firestore {
           'imageUri',
           'backImageUri',
           'setCode',
-          'collectorNumber'
+          'collectorNumber',
+          'priceUsd'
         ]) &&
         card.keys().hasAll([
           'id',
@@ -189,7 +200,11 @@ service cloud.firestore {
         card.setCode is string &&
         card.setCode.size() <= 32 &&
         card.collectorNumber is string &&
-        card.collectorNumber.size() <= 32;
+        card.collectorNumber.size() <= 32 &&
+        (!('priceUsd' in card) ||
+          ((card.priceUsd is int || card.priceUsd is float) &&
+            card.priceUsd >= 0 &&
+            card.priceUsd <= 1000000));
     }
 
     // Validate cards list (bounded size and DeckCard schema spot-check on boundary elements).
@@ -211,7 +226,11 @@ service cloud.firestore {
           'commanderIds',
           'cards',
           'lastStocktakedAt',
-          'updatedAt'
+          'updatedAt',
+          'playTonight',
+          'sleeveColor',
+          'listEditedAt',
+          'isBinder'
         ]) &&
         hasRequiredFields([
           'id',
@@ -234,7 +253,16 @@ service cloud.firestore {
         (!('lastStocktakedAt' in data) ||
           data.lastStocktakedAt == null ||
           isValidDateString(data.lastStocktakedAt)) &&
-        isValidDateString(data.updatedAt);
+        isValidDateString(data.updatedAt) &&
+        (!('playTonight' in data) || data.playTonight is bool) &&
+        (!('sleeveColor' in data) ||
+          (data.sleeveColor is string &&
+            data.sleeveColor.size() >= 1 &&
+            data.sleeveColor.size() <= 64)) &&
+        (!('listEditedAt' in data) ||
+          data.listEditedAt == null ||
+          isValidDateString(data.listEditedAt)) &&
+        (!('isBinder' in data) || data.isBinder is bool);
     }
 
     // ===============================================================

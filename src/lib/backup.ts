@@ -48,10 +48,17 @@ export function sanitizeDeck(deck: Deck): Deck {
     if (card.backImageUri) {
       clean.backImageUri = String(card.backImageUri)
     }
+    if (
+      typeof card.priceUsd === 'number' &&
+      Number.isFinite(card.priceUsd) &&
+      card.priceUsd >= 0
+    ) {
+      clean.priceUsd = Math.round(card.priceUsd * 100) / 100
+    }
     return clean
   })
 
-  return {
+  const sanitized: Deck = {
     id: String(deck.id),
     name: String(deck.name || 'Untitled Deck'),
     status: deck.status === 'inactive' ? 'inactive' : 'active',
@@ -60,6 +67,23 @@ export function sanitizeDeck(deck: Deck): Deck {
     lastStocktakedAt: typeof deck.lastStocktakedAt === 'string' ? deck.lastStocktakedAt : null,
     updatedAt: typeof deck.updatedAt === 'string' ? deck.updatedAt : new Date().toISOString(),
   }
+
+  if (typeof deck.playTonight === 'boolean') {
+    sanitized.playTonight = deck.playTonight
+  }
+  if (typeof deck.sleeveColor === 'string' && deck.sleeveColor.trim()) {
+    sanitized.sleeveColor = deck.sleeveColor.trim().slice(0, 64)
+  }
+  if (typeof deck.listEditedAt === 'string') {
+    sanitized.listEditedAt = deck.listEditedAt
+  } else if (deck.listEditedAt === null) {
+    sanitized.listEditedAt = null
+  }
+  if (deck.isBinder === true) {
+    sanitized.isBinder = true
+  }
+
+  return sanitized
 }
 
 export function parseBackupJson(rawText: string): Deck[] {

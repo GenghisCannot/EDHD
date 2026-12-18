@@ -1,15 +1,24 @@
 import { useMemo, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  Backpack,
+  BookMarked,
   ClipboardCheck,
   FilePlus2,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
 } from 'lucide-react'
-import { buildSharedLookupForDeck, getDeckCardCounts } from '../lib/sharedCards'
+import {
+  buildGameNightPlan,
+  getDeckReadiness,
+} from '../lib/sharedCards'
 import type { Deck, DeckStatus } from '../types/deck'
 import { CardImage } from './CardImage'
+
+type DeckGridFilter = 'all' | 'tonight' | DeckStatus
 
 type DeckGridProps = {
   decks: Deck[]
@@ -18,7 +27,10 @@ type DeckGridProps = {
   onOpenImportModal: () => void
   onShelveDeck: (deck: Deck) => void
   onOpenCannibalize: (deck: Deck) => void
-  onOpenSharedTab: () => void
+  onTogglePlayTonight: (deck: Deck) => void
+  onOpenGameNightDrawer: () => void
+  onReclaimAllForDeck: (deck: Deck) => void
+  onOpenSharedTab: (subTab?: 'prep' | 'all' | 'binder') => void
 }
 
 function formatStampDate(iso: string): string {
@@ -36,27 +48,44 @@ export function DeckGrid({
   onOpenImportModal,
   onShelveDeck,
   onOpenCannibalize,
+  onTogglePlayTonight,
+  onOpenGameNightDrawer,
+  onReclaimAllForDeck,
   onOpenSharedTab,
 }: DeckGridProps) {
-  const [statusFilter, setStatusFilter] = useState<'all' | DeckStatus>('all')
+  const [statusFilter, setStatusFilter] = useState<DeckGridFilter>('all')
   const [search, setSearch] = useState('')
 
+  const playableDecks = useMemo(() => decks.filter((d) => !d.isBinder), [decks])
+  const binderDeck = useMemo(() => decks.find((d) => d.isBinder) ?? null, [decks])
+  const binderCardCount = useMemo(
+    () => (binderDeck ? binderDeck.cards.reduce((sum, c) => sum + c.checkedCount, 0) : 0),
+    [binderDeck],
+  )
+
+  const gameNightPlan = useMemo(() => buildGameNightPlan(decks), [decks])
+
   const counts = useMemo(() => {
-    const active = decks.filter((d) => d.status === 'active').length
-    const inactive = decks.length - active
-    return { all: decks.length, active, inactive }
-  }, [decks])
+    const active = playableDecks.filter((d) => d.status === 'active').length
+    const inactive = playableDecks.length - active
+    const tonight = playableDecks.filter((d) => d.playTonight).length
+    return { all: playableDecks.length, active, inactive, tonight }
+  }, [playableDecks])
 
   const filteredDecks = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return decks.filter((deck) => {
-      if (statusFilter !== 'all' && deck.status !== statusFilter) return false
+    return playableDecks.filter((deck) => {
+      if (statusFilter === 'tonight' && !deck.playTonight) return false
+      if ((statusFilter === 'active' || statusFilter === 'inactive') && deck.status !== statusFilter) {
+        return false
+      }
       if (!q) return true
       if (deck.name.toLowerCase().includes(q)) return true
+      if (deck.sleeveColor?.toLowerCase().includes(q)) return true
       const commanders = deck.cards.filter((c) => deck.commanderIds.includes(c.id))
       return commanders.some((c) => c.name.toLowerCase().includes(q))
     })
-  }, [decks, statusFilter, search])
+  }, [playableDecks, statusFilter, search])
 
   return (
     <div className="space-y-6">
@@ -70,12 +99,28 @@ export function DeckGrid({
             Deck Folio
           </h1>
           <p className="mt-1 font-serif text-base text-[#6B5A48]">
-            Tally sleeved lists without misclicks and cannibalize staples between decks without
-            buying duplicates.
+            Tally sleeved lists, nominate tonight&apos;s bag, and track borrowed staples so you
+            never bring an incomplete deck.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            id="open-game-night-btn"
+            type="button"
+            onClick={onOpenGameNightDrawer}
+            className={`paper-btn inline-flex items-center gap-1.5 rounded-[3px] px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider ${
+              counts.tonight > 0 ? 'paper-btn-botanical' : 'paper-btn-manila'
+            }`}
+          >
+            <Backpack className="h-4 w-4" />
+            <span>Game Night ({counts.tonight})</span>
+            {gameNightPlan.conflicts.length > 0 && (
+              <span className="rounded-[2px] bg-[#9B2226] px-1.5 py-0.2 text-[10px] text-[#F5EEDB]">
+                {gameNightPlan.conflicts.length}!
+              </span>
+            )}
+          </button>
           <button
             id="import-decklist-btn"
             type="button"
@@ -97,13 +142,48 @@ export function DeckGrid({
         </div>
       </div>
 
-      {/* Filters & Ruled Search Line */}
-      {decks.length > 0 && (
+      {/* Game Night Roster Summary Strip (when decks are nominated) */}
+      {counts.tonight > 0 && (
+        <div className="manila-sheet flex flex-col gap-3 rounded-[3px] border-dashed px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Backpack className="h-4 w-4 shrink-0 text-[#2D5A27]" />
+            <span className="font-typewriter font-bold text-[#241C14]">
+              TONIGHT&apos;S BAG: {counts.tonight} DECK{counts.tonight === 1 ? '' : 'S'}
+            </span>
+            {gameNightPlan.totalPullCount > 0 && (
+              <span className="rounded-[2px] border border-[#241C14] bg-[#F5EEDB] px-2 py-0.5 font-typewriter text-[10px] font-bold text-[#241C14]">
+                {gameNightPlan.totalPullCount} pull
+                {gameNightPlan.totalPullCount === 1 ? '' : 's'} ready across{' '}
+                {gameNightPlan.pullsBySourceBox.length} box
+                {gameNightPlan.pullsBySourceBox.length === 1 ? '' : 'es'}
+              </span>
+            )}
+            {gameNightPlan.conflicts.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#9B2226] bg-[#9B2226] px-2 py-0.5 font-typewriter text-[10px] font-bold text-[#F5EEDB]">
+                <AlertTriangle className="h-3 w-3" />
+                {gameNightPlan.conflicts.length} conflict
+                {gameNightPlan.conflicts.length === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenGameNightDrawer}
+            className="paper-btn paper-btn-crimson shrink-0 rounded-[2px] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider"
+          >
+            Open Pull Manifest
+          </button>
+        </div>
+      )}
+
+      {/* Filters, Binder Pill & Ruled Search Line */}
+      {playableDecks.length > 0 && (
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 ['all', `All (${counts.all})`],
+                ['tonight', `Game Night (${counts.tonight})`],
                 ['active', `Active (${counts.active})`],
                 ['inactive', `Inactive (${counts.inactive})`],
               ] as const
@@ -115,14 +195,27 @@ export function DeckGrid({
                 className={`paper-btn rounded-[2px] px-3 py-1.5 text-xs font-bold ${
                   statusFilter === key
                     ? key === 'inactive'
-                      ? 'bg-[#1D3E6E] text-[#F5EEDB] border-[#1D3E6E]'
-                      : 'bg-[#241C14] text-[#F5EEDB]'
+                      ? 'border-[#1D3E6E] bg-[#1D3E6E] text-[#F5EEDB]'
+                      : key === 'tonight'
+                        ? 'border-[#241C14] bg-[#2D5A27] text-[#F5EEDB]'
+                        : 'bg-[#241C14] text-[#F5EEDB]'
                     : 'paper-btn-manila text-[#241C14]'
                 }`}
               >
                 {label}
               </button>
             ))}
+
+            {binderCardCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenSharedTab('binder')}
+                className="paper-btn inline-flex items-center gap-1.5 rounded-[2px] border-[#2D5A27] px-2.5 py-1.5 text-xs font-bold text-[#2D5A27]"
+              >
+                <BookMarked className="h-3.5 w-3.5" />
+                Binder ({binderCardCount})
+              </button>
+            )}
           </div>
 
           <div className="relative w-full sm:w-72">
@@ -132,7 +225,7 @@ export function DeckGrid({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter decks or commanders..."
+              placeholder="Filter decks, commanders, sleeves..."
               className="ruled-input w-full py-1.5 pl-7 pr-2 text-xs placeholder-[#6B5A48]"
             />
           </div>
@@ -140,7 +233,7 @@ export function DeckGrid({
       )}
 
       {/* Empty State */}
-      {decks.length === 0 ? (
+      {playableDecks.length === 0 ? (
         <div className="vellum-sheet relative mx-auto max-w-xl rounded-[3px] px-6 py-14 text-center">
           <div
             aria-hidden="true"
@@ -181,35 +274,22 @@ export function DeckGrid({
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {filteredDecks.map((deck, idx) => {
             const isInactive = deck.status === 'inactive'
+            const isTonight = Boolean(deck.playTonight)
             const commanders = deck.cards.filter((c) => deck.commanderIds.includes(c.id))
             const coverCards =
               commanders.length > 0 ? commanders.slice(0, 2) : deck.cards.slice(0, 1)
-            const { total, checked, missing } = getDeckCardCounts(deck)
+            const readiness = getDeckReadiness(deck, decks)
+            const { total, checked, missing, isPlayReady } = readiness
             const pct = total > 0 ? Math.round((checked / total) * 100) : 0
-            const isComplete = total > 0 && missing === 0
-
-            const sharedLookup = buildSharedLookupForDeck(decks, deck.id)
-            let sharedCardCount = 0
-            let pullableMissingCount = 0
-            for (const card of deck.cards) {
-              if (card.isBasicLand) continue
-              const others = sharedLookup.get(card.oracleId)
-              if (others && others.length > 0) {
-                sharedCardCount++
-                if (card.checkedCount < card.quantity && others.some((o) => o.checkedCount > 0)) {
-                  pullableMissingCount++
-                }
-              }
-            }
-
             const tapeAngle = idx % 2 === 0 ? '-rotate-2' : 'rotate-2'
 
             return (
               <article
                 key={deck.id}
+                data-deck-card={deck.id}
                 className={`group relative flex flex-col rounded-[3px] pt-1 transition-transform ${
                   isInactive ? 'blueprint-card text-[#1D3E6E]' : 'vellum-sheet text-[#241C14]'
-                }`}
+                } ${isTonight ? 'ring-2 ring-[#2D5A27]' : ''}`}
               >
                 {/* Masking Tape Holding Dossier Card to Parchment */}
                 <div
@@ -292,41 +372,69 @@ export function DeckGrid({
                           {deck.name}
                         </h2>
                       </button>
-                      <p
-                        className={`truncate font-serif text-sm italic ${
-                          isInactive ? 'text-[#1D3E6E]/80' : 'text-[#6B5A48]'
-                        }`}
-                      >
-                        {commanders.length > 0
-                          ? commanders.map((c) => c.name).join(' // ')
-                          : 'Unassigned Commander'}
-                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1">
+                        <p
+                          className={`truncate font-serif text-sm italic ${
+                            isInactive ? 'text-[#1D3E6E]/80' : 'text-[#6B5A48]'
+                          }`}
+                        >
+                          {commanders.length > 0
+                            ? commanders.map((c) => c.name).join(' // ')
+                            : 'Unassigned Commander'}
+                        </p>
+                        {deck.sleeveColor && (
+                          <span className="rounded-[2px] border border-[#6B5A48]/45 bg-[#E6DAC3]/80 px-1.5 py-0.2 font-typewriter text-[9px] font-bold text-[#241C14]">
+                            {deck.sleeveColor}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Tilted Rubber-Stamped Stocktake Status & Card Count */}
+                    {/* Play-Ready Gate Stamp vs NOT READY Crimson Stamp */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-y border-dashed border-[#6B5A48]/45 py-2">
-                      <span
-                        className={`inline-block px-2 py-0.5 text-[10px] ${
-                          isComplete
-                            ? 'rubber-stamp-green'
-                            : isInactive
-                              ? 'rubber-stamp-cobalt'
-                              : 'rubber-stamp-brown'
-                        }`}
-                      >
-                        {isComplete && deck.lastStocktakedAt
-                          ? `TALLIED ${formatStampDate(deck.lastStocktakedAt)}`
-                          : `${checked}/${total} TALLIED`}
-                      </span>
+                      {!isInactive ? (
+                        isPlayReady ? (
+                          <span className="rubber-stamp-green inline-block px-2 py-0.5 text-[10px]">
+                            PLAY READY ✓
+                            {deck.lastStocktakedAt
+                              ? ` · ${formatStampDate(deck.lastStocktakedAt)}`
+                              : ''}
+                          </span>
+                        ) : (
+                          <span
+                            data-testid={`not-ready-stamp-${deck.id}`}
+                            className="rubber-stamp-crimson inline-block px-2 py-0.5 text-[10px]"
+                          >
+                            NOT READY · MISSING {missing}
+                          </span>
+                        )
+                      ) : (
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[10px] ${
+                            isPlayReady ? 'rubber-stamp-green' : 'rubber-stamp-cobalt'
+                          }`}
+                        >
+                          {isPlayReady && deck.lastStocktakedAt
+                            ? `TALLIED ${formatStampDate(deck.lastStocktakedAt)}`
+                            : `${checked}/${total} TALLIED`}
+                        </span>
+                      )}
 
                       <span
                         className={`font-typewriter text-xs font-bold tabular-nums ${
                           isInactive ? 'text-[#1D3E6E]' : 'text-[#241C14]'
                         }`}
                       >
-                        {total} CARDS · {pct}%
+                        {checked}/{total} · {pct}%
                       </span>
                     </div>
+
+                    {/* Stale Tally Warning */}
+                    {readiness.isListEditedSinceTally && (
+                      <div className="rounded-[2px] border border-[#9B2226]/45 bg-[#DFCFAF]/75 px-2 py-1 font-typewriter text-[10px] font-bold uppercase text-[#9B2226]">
+                        LIST EDITED SINCE LAST TALLY
+                      </div>
+                    )}
 
                     {/* Segmented Ink Bar */}
                     <div
@@ -338,7 +446,7 @@ export function DeckGrid({
                     >
                       <div
                         className={`h-full transition-all duration-300 ${
-                          isComplete
+                          isPlayReady
                             ? 'bg-[#2D5A27]'
                             : isInactive
                               ? 'bg-[#1D3E6E]'
@@ -348,85 +456,130 @@ export function DeckGrid({
                       />
                     </div>
 
-                    {/* Shared Cards Ledger Slip */}
-                    {sharedCardCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={onOpenSharedTab}
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-typewriter text-[11px] font-bold transition-colors ${
-                          isInactive
-                            ? 'border-[#1D3E6E]/50 bg-[#F5EEDB]/85 text-[#1D3E6E] hover:bg-[#F5EEDB]'
-                            : 'border-[#6B5A48]/60 bg-[#DFCFAF]/75 text-[#241C14] hover:bg-[#DFCFAF]'
-                        }`}
-                      >
-                        <ArrowLeftRight className="h-3 w-3" />
-                        <span className="tabular-nums">
-                          {sharedCardCount} shared
-                          {pullableMissingCount > 0 ? ` · ${pullableMissingCount} pullable` : ''}
-                        </span>
-                      </button>
+                    {/* Loan Provenance Slip: Where missing cards currently live + 1-Click Reclaim */}
+                    {readiness.reclaimableItems.length > 0 && (
+                      <div className="rounded-[2px] border border-dashed border-[#9B2226]/65 bg-[#E6DAC3]/75 p-2.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-typewriter text-[10px] font-bold uppercase text-[#9B2226]">
+                            Lent Out / Held Elsewhere
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`reclaim-all-${deck.id}`}
+                            onClick={() => onReclaimAllForDeck(deck)}
+                            className="paper-btn paper-btn-crimson inline-flex items-center gap-1 rounded-[2px] px-2 py-0.5 text-[10px] font-bold"
+                          >
+                            <RotateCcw className="h-2.5 w-2.5" />
+                            Reclaim ({readiness.reclaimableItems.length})
+                          </button>
+                        </div>
+                        <ul className="mt-1.5 space-y-0.5 font-serif text-xs text-[#241C14]">
+                          {readiness.reclaimableItems.slice(0, 3).map((item) => (
+                            <li key={item.card.id} className="truncate">
+                              <strong>{item.card.name}</strong> → in{' '}
+                              <span className="font-typewriter text-[10px] font-bold text-[#9B2226]">
+                                {item.bestSource?.deckName}
+                              </span>
+                            </li>
+                          ))}
+                          {readiness.reclaimableItems.length > 3 && (
+                            <li className="font-typewriter text-[10px] text-[#6B5A48]">
+                              +{readiness.reclaimableItems.length - 3} more…
+                            </li>
+                          )}
+                        </ul>
+                      </div>
                     )}
                   </div>
 
                   {/* Cut-Out Action Footer */}
-                  {isInactive ? (
-                    <div className="space-y-2 pt-1">
-                      <button
-                        type="button"
-                        data-testid={`activate-cannibalize-${deck.id}`}
-                        onClick={() => onOpenCannibalize(deck)}
-                        className="paper-btn paper-btn-cobalt w-full rounded-[2px] px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider"
-                      >
-                        [ ACTIVATE &amp; CANNIBALIZE ]
-                      </button>
+                  <div className="space-y-2 pt-1">
+                    {/* Game Night Bag Nomination Toggle */}
+                    <button
+                      type="button"
+                      data-testid={`toggle-game-night-${deck.id}`}
+                      onClick={() => onTogglePlayTonight(deck)}
+                      className={`paper-btn inline-flex w-full items-center justify-center gap-1.5 rounded-[2px] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider ${
+                        isTonight ? 'paper-btn-botanical' : 'paper-btn-manila text-[#241C14]'
+                      }`}
+                    >
+                      <Backpack className="h-3.5 w-3.5" />
+                      {isTonight ? "In Tonight's Bag ✓" : '+ Nominate for Game Night'}
+                    </button>
+
+                    {isInactive ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`activate-cannibalize-${deck.id}`}
+                          onClick={() => onOpenCannibalize(deck)}
+                          className="paper-btn paper-btn-cobalt w-full rounded-[2px] px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider"
+                        >
+                          [ ACTIVATE &amp; CANNIBALIZE ]
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDeck(deck.id, 'stocktake')}
+                            className="paper-btn flex-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                          >
+                            Stocktake
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenDeck(deck.id, 'list')}
+                            className="paper-btn paper-btn-manila flex-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                          >
+                            Inspect List
+                          </button>
+                        </div>
+                      </>
+                    ) : (
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => onOpenDeck(deck.id, 'stocktake')}
-                          className="paper-btn flex-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                          className="paper-btn paper-btn-ink inline-flex flex-1 items-center justify-center gap-1.5 rounded-[2px] px-3 py-2 text-xs font-bold"
                         >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
                           Stocktake
                         </button>
                         <button
                           type="button"
                           onClick={() => onOpenDeck(deck.id, 'list')}
-                          className="paper-btn paper-btn-manila flex-1 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                          className="paper-btn rounded-[2px] px-3 py-2 text-xs font-bold"
                         >
-                          Inspect List
+                          List
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onShelveDeck(deck)}
+                          title="Shelve deck as Inactive"
+                          className="paper-btn paper-btn-manila rounded-[2px] px-2.5 py-2 text-xs font-bold text-[#6B5A48]"
+                        >
+                          Shelve
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => onOpenDeck(deck.id, 'stocktake')}
-                        className="paper-btn paper-btn-ink inline-flex flex-1 items-center justify-center gap-1.5 rounded-[2px] px-3 py-2 text-xs font-bold"
-                      >
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                        Stocktake
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenDeck(deck.id, 'list')}
-                        className="paper-btn rounded-[2px] px-3 py-2 text-xs font-bold"
-                      >
-                        List
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onShelveDeck(deck)}
-                        title="Shelve deck as Inactive"
-                        className="paper-btn paper-btn-manila rounded-[2px] px-2.5 py-2 text-xs font-bold text-[#6B5A48]"
-                      >
-                        Shelve
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </article>
             )
           })}
+        </div>
+      )}
+
+      {/* Quiet link to Shared / Binder when decks exist */}
+      {playableDecks.length >= 2 && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => onOpenSharedTab('all')}
+            className="inline-flex items-center gap-1.5 font-typewriter text-xs font-bold text-[#6B5A48] underline hover:text-[#241C14]"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            Inspect all shared staples &amp; savings across folios
+          </button>
         </div>
       )}
     </div>

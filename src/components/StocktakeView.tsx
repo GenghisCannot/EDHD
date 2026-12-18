@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  Loader2,
   Minus,
   MoreVertical,
   Plus,
@@ -14,8 +15,20 @@ import {
 } from 'lucide-react'
 import type { CardSortMode, CardViewMode } from '../hooks/useDisplayPrefs'
 import { useWakeLock } from '../hooks/useWakeLock'
-import { buildSharedLookupForDeck, getDeckCardCounts } from '../lib/sharedCards'
-import { PRIMARY_TYPE_ORDER, type Deck, type DeckCard, type PrimaryType } from '../types/deck'
+import { scryfallClient } from '../lib/scryfall'
+import {
+  buildSharedLookupForDeck,
+  formatUsd,
+  getDeckCardCounts,
+  getSleeveMatchStatus,
+} from '../lib/sharedCards'
+import {
+  PRIMARY_TYPE_ORDER,
+  type Deck,
+  type DeckCard,
+  type NormalizedScryfallCard,
+  type PrimaryType,
+} from '../types/deck'
 import { CardImage } from './CardImage'
 import { ViewSortToolbar } from './ViewSortToolbar'
 
@@ -30,6 +43,7 @@ type StocktakeViewProps = {
   onChangeSortMode: (mode: CardSortMode) => void
   highlightedCardId: string | null
   onUpdateCardChecked: (cardId: string, nextChecked: number, previousChecked: number) => void
+  onAddFoundCard: (card: NormalizedScryfallCard) => void
   onResetAllCounts: () => void
   onMarkAllStocktaked: () => void
   onCompleteStocktake: () => void
@@ -56,6 +70,7 @@ export function StocktakeView({
   onChangeSortMode,
   highlightedCardId,
   onUpdateCardChecked,
+  onAddFoundCard,
   onResetAllCounts,
   onMarkAllStocktaked,
   onCompleteStocktake,
@@ -69,6 +84,27 @@ export function StocktakeView({
   const [confirmMarkAllOpen, setConfirmMarkAllOpen] = useState(false)
   const [recentlyCompletedIds, setRecentlyCompletedIds] = useState<Set<string>>(new Set())
   const [hoveredCard, setHoveredCard] = useState<DeckCard | null>(null)
+  const [foundResults, setFoundResults] = useState<NormalizedScryfallCard[]>([])
+  const [foundSearching, setFoundSearching] = useState(false)
+  const [foundError, setFoundError] = useState<string | null>(null)
+
+  const handleSearchFoundOnScryfall = async () => {
+    const q = search.trim()
+    if (q.length < 2) return
+    setFoundSearching(true)
+    setFoundError(null)
+    try {
+      const results = await scryfallClient.searchCards(q)
+      setFoundResults(results.slice(0, 6))
+      if (results.length === 0) {
+        setFoundError(`No Scryfall matches found for "${q}".`)
+      }
+    } catch (err) {
+      setFoundError(err instanceof Error ? err.message : 'Scryfall search failed.')
+    } finally {
+      setFoundSearching(false)
+    }
+  }
 
   const lastTapByCardRef = useRef<Map<string, number>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -704,7 +740,11 @@ export function StocktakeView({
               id="stocktake-search-input"
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setFoundResults([])
+                setFoundError(null)
+              }}
               placeholder="Type card in hand..."
               className="ruled-input w-full py-1.5 pl-7 pr-8 text-xs placeholder-[#6B5A48]"
             />
@@ -713,6 +753,8 @@ export function StocktakeView({
                 type="button"
                 onClick={() => {
                   setSearch('')
+                  setFoundResults([])
+                  setFoundError(null)
                   searchInputRef.current?.focus()
                 }}
                 aria-label="Clear search"
@@ -783,44 +825,63 @@ export function StocktakeView({
             in other folios
           </div>
           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {missingPullable.slice(0, 6).map((item) => (
-              <div
-                key={item.card.id}
-                className="flex items-center justify-between gap-2 rounded-[2px] border border-[#241C14]/50 bg-[#F5EEDB] px-3 py-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-serif text-sm font-semibold text-[#241C14]">
-                    {item.card.name}
-                  </p>
-                  <p className="truncate font-typewriter text-[11px] text-[#6B5A48]">
-                    In <span className="font-bold text-[#9B2226]">{item.sourceDeckName}</span> (
-                    {item.sourceStatus})
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPullFromOtherDeck(
-                      item.sourceDeckId,
-                      item.sourceCardId,
-                      item.card.id,
-                      item.card.name,
-                      item.sourceDeckName,
-                    )
-                  }
-                  className="paper-btn paper-btn-crimson shrink-0 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+            {missingPullable.slice(0, 6).map((item) => {
+              const sourceDeck = allDecks.find((d) => d.id === item.sourceDeckId)
+              const sleeveMatch = getSleeveMatchStatus(
+                sourceDeck?.sleeveColor,
+                deck.sleeveColor,
+                sourceDeck?.isBinder,
+              )
+              return (
+                <div
+                  key={item.card.id}
+                  className="flex items-center justify-between gap-2 rounded-[2px] border border-[#241C14]/50 bg-[#F5EEDB] px-3 py-2 text-xs"
                 >
-                  Pull Here
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <p className="truncate font-serif text-sm font-semibold text-[#241C14]">
+                      {item.card.name}
+                    </p>
+                    <p className="truncate font-typewriter text-[10px] text-[#6B5A48]">
+                      In <span className="font-bold text-[#9B2226]">{item.sourceDeckName}</span> (
+                      {sourceDeck?.isBinder ? 'Binder' : item.sourceStatus})
+                    </p>
+                    {sleeveMatch.kind !== 'unknown' && (
+                      <span
+                        className={`mt-0.5 inline-block rounded-[2px] px-1 font-typewriter text-[9px] font-bold ${
+                          sleeveMatch.kind === 'same'
+                            ? 'bg-[#2D5A27]/12 text-[#2D5A27]'
+                            : 'bg-[#DFCFAF] text-[#241C14]'
+                        }`}
+                      >
+                        {sleeveMatch.label}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPullFromOtherDeck(
+                        item.sourceDeckId,
+                        item.sourceCardId,
+                        item.card.id,
+                        item.card.name,
+                        item.sourceDeckName,
+                      )
+                    }
+                    className="paper-btn paper-btn-crimson shrink-0 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                  >
+                    Pull Here
+                  </button>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}
 
       {/* Stocktake Content (List / Large Cards / Small Cards × By Type / A–Z) */}
       {visibleCards.length === 0 ? (
-        <div className="vellum-sheet rounded-[3px] px-6 py-12 text-center">
+        <div className="vellum-sheet rounded-[3px] px-6 py-10 text-center">
           {counts.total > 0 && counts.missing === 0 && filter === 'remaining' && !search ? (
             <div className="space-y-3">
               <span className="rubber-stamp-green inline-block px-4 py-1 text-sm">
@@ -838,12 +899,80 @@ export function StocktakeView({
                 Stamp Stocktake Date
               </button>
             </div>
+          ) : search.trim().length >= 2 ? (
+            <div className="mx-auto max-w-lg space-y-3">
+              <p className="font-serif text-base text-[#241C14]">
+                No entry matching <strong>&ldquo;{search.trim()}&rdquo;</strong> in this view.
+              </p>
+              <p className="font-serif text-sm text-[#6B5A48]">
+                Physically holding this card in your sleeves? Add it straight to the folio as
+                already tallied:
+              </p>
+              <button
+                id="stocktake-found-search-btn"
+                type="button"
+                disabled={foundSearching}
+                onClick={() => void handleSearchFoundOnScryfall()}
+                className="paper-btn paper-btn-crimson inline-flex items-center gap-1.5 rounded-[2px] px-3.5 py-2 text-xs font-bold"
+              >
+                {foundSearching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+                Search Scryfall for &ldquo;{search.trim()}&rdquo; &amp; Add as Tallied
+              </button>
+
+              {foundError && (
+                <p className="font-typewriter text-xs text-[#9B2226]">{foundError}</p>
+              )}
+
+              {foundResults.length > 0 && (
+                <div className="mt-3 divide-y divide-dashed divide-[#6B5A48]/40 rounded-[2px] border border-[#241C14] bg-[#E6DAC3]/50 text-left">
+                  {foundResults.map((card) => (
+                    <div
+                      key={card.scryfallId}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="h-10 w-7 shrink-0 overflow-hidden border border-[#241C14] bg-[#DFCFAF]">
+                          <CardImage src={card.imageUri} alt={card.name} compact />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-serif text-sm font-semibold text-[#241C14]">
+                              {card.name}
+                            </span>
+                            {formatUsd(card.priceUsd) && (
+                              <span className="font-typewriter text-[10px] font-bold text-[#6B5A48]">
+                                {formatUsd(card.priceUsd)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate font-typewriter text-[10px] uppercase text-[#6B5A48]">
+                            {card.setCode} #{card.collectorNumber} · {card.typeLine}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAddFoundCard(card)
+                          setSearch('')
+                          setFoundResults([])
+                          searchInputRef.current?.focus()
+                        }}
+                        className="paper-btn paper-btn-botanical shrink-0 rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold"
+                      >
+                        + Add Tallied
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : (
-            <p className="font-serif text-base text-[#6B5A48]">
-              {search
-                ? `No entries matching “${search}” in this view.`
-                : 'No entries in this filter.'}
-            </p>
+            <p className="font-serif text-base text-[#6B5A48]">No entries in this filter.</p>
           )}
         </div>
       ) : sortMode === 'alpha' ? (

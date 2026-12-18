@@ -31,6 +31,11 @@ export type RawScryfallCard = {
   set: string
   set_name?: string
   collector_number: string
+  prices?: {
+    usd?: string | null
+    usd_foil?: string | null
+    usd_etched?: string | null
+  }
 }
 
 type ScryfallCollectionIdentifier =
@@ -68,6 +73,15 @@ function pickBestImage(uris?: ScryfallImageUris): string | undefined {
   return uris.normal ?? uris.large ?? uris.small ?? uris.png
 }
 
+function parseScryfallPriceUsd(prices?: RawScryfallCard['prices']): number | undefined {
+  if (!prices) return undefined
+  const raw = prices.usd ?? prices.usd_foil ?? prices.usd_etched
+  if (!raw) return undefined
+  const num = Number.parseFloat(raw)
+  if (!Number.isFinite(num) || num < 0) return undefined
+  return Math.round(num * 100) / 100
+}
+
 export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallCard {
   const frontUris = raw.image_uris ?? raw.card_faces?.[0]?.image_uris
   const backUris = !raw.image_uris ? raw.card_faces?.[1]?.image_uris : undefined
@@ -83,6 +97,7 @@ export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallC
   const oracleId = raw.oracle_id ?? raw.id
   const imageUri = pickBestImage(frontUris) ?? ''
   const backImageUri = pickBestImage(backUris)
+  const priceUsd = parseScryfallPriceUsd(raw.prices)
 
   const normalized: NormalizedScryfallCard = {
     oracleId,
@@ -101,6 +116,9 @@ export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallC
   }
   if (raw.set_name) {
     normalized.setName = raw.set_name
+  }
+  if (priceUsd !== undefined) {
+    normalized.priceUsd = priceUsd
   }
 
   return normalized

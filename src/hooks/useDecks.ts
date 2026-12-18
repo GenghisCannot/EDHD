@@ -12,17 +12,22 @@ import { db } from '../lib/firebase'
 import { loadLocalDecks, saveLocalDecks } from '../lib/localCache'
 import { sanitizeDeck } from '../lib/backup'
 import {
+  addCardsToBinder,
   executeActivationAndCannibalize,
+  executeBatchTransfers,
+  stowCardInBinder,
   transferPhysicalCopy,
   type ExecuteActivationParams,
   type TransferPhysicalCopyParams,
 } from '../lib/sharedCards'
-import type { Deck, SyncStatus } from '../types/deck'
+import type { Deck, DeckCard, SyncStatus } from '../types/deck'
 
 export const STOCKTAKE_DEBOUNCE_MS = 1500
 
 function sortDecks(decks: Deck[]): Deck[] {
   return [...decks].sort((a, b) => {
+    if (Boolean(a.isBinder) !== Boolean(b.isBinder)) return a.isBinder ? 1 : -1
+    if (Boolean(a.playTonight) !== Boolean(b.playTonight)) return a.playTonight ? -1 : 1
     if (a.status !== b.status) return a.status === 'active' ? -1 : 1
     return b.updatedAt.localeCompare(a.updatedAt)
   })
@@ -40,6 +45,16 @@ export type UseDecksResult = {
   saveDeckDebounced: (deck: Deck) => void
   deleteDeck: (deckId: string) => void
   transferCopy: (params: TransferPhysicalCopyParams) => boolean
+  executeTransfers: (
+    transfers: Array<{
+      fromDeckId: string
+      fromCardId: string
+      toDeckId: string
+      toCardId: string
+    }>,
+  ) => number
+  stowInBinder: (fromDeckId: string, fromCardId: string) => boolean
+  stowCutCardsInBinder: (cards: DeckCard[]) => number
   activateAndCannibalize: (params: ExecuteActivationParams) => number
   replaceAllDecks: (nextDecks: Deck[]) => Promise<void>
   mergeImportedDecks: (incoming: Deck[]) => Promise<void>
@@ -462,46 +477,89 @@ export function useDecks(user: User | null): UseDecksResult {
     [commitLocalState],
   )
 
+  const syncTouchedDecks = useCallback((nextDecks: Deck[], updatedDeckIds: string[], errLabel: string) => {
+    const uid = userRef.current?.uid
+    if (!uid || updatedDeckIds.length === 0) return
+
+    for (const id of updatedDeckIds) {
+      const timer = debounceTimersRef.current.get(id)
+      if (timer) {
+        clearTimeout(timer)
+        debounceTimersRef.current.delete(id)
+      }
+      pendingDecksRef.current.delete(id)
+    }
+
+    setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
+    const batch = writeBatch(db)
+    for (const id of updatedDeckIds) {
+      const updatedDeck = nextDecks.find((d) => d.id === id)
+      if (updatedDeck) {
+        batch.set(doc(db, 'users', uid, 'decks', id), sanitizeDeck(updatedDeck))
+      }
+    }
+    batch
+      .commit()
+      .then(() => {
+        setSyncStatus(navigator.onLine ? 'synced' : 'offline')
+      })
+      .catch((err) => {
+        setSyncStatus('error')
+        setSyncError(err instanceof Error ? err.message : errLabel)
+      })
+  }, [])
+
+  const executeTransfers = useCallback(
+    (
+      transfers: Array<{
+        fromDeckId: string
+        fromCardId: string
+        toDeckId: string
+        toCardId: string
+      }>,
+    ): number => {
+      const result = executeBatchTransfers(decksRef.current, transfers)
+      if (result.transferredCount === 0) return 0
+      commitLocalState(result.decks)
+      syncTouchedDecks(result.decks, result.updatedDeckIds, 'Failed to sync batch transfers.')
+      return result.transferredCount
+    },
+    [commitLocalState, syncTouchedDecks],
+  )
+
+  const stowInBinder = useCallback(
+    (fromDeckId: string, fromCardId: string): boolean => {
+      const result = stowCardInBinder(decksRef.current, { fromDeckId, fromCardId })
+      if (!result) return false
+      commitLocalState(result.decks)
+      syncTouchedDecks(result.decks, result.updatedDeckIds, 'Failed to sync Staple Binder.')
+      return true
+    },
+    [commitLocalState, syncTouchedDecks],
+  )
+
+  const stowCutCardsInBinder = useCallback(
+    (cards: DeckCard[]): number => {
+      const stowable = cards.filter((c) => !c.isBasicLand && c.checkedCount > 0)
+      const result = addCardsToBinder(decksRef.current, stowable)
+      if (!result) return 0
+      commitLocalState(result.decks)
+      syncTouchedDecks(result.decks, [result.binderId], 'Failed to sync Staple Binder.')
+      return stowable.length
+    },
+    [commitLocalState, syncTouchedDecks],
+  )
+
   const activateAndCannibalize = useCallback(
     (params: ExecuteActivationParams): number => {
       const result = executeActivationAndCannibalize(decksRef.current, params)
       if (!result) return 0
 
       commitLocalState(result.decks)
-
-      const uid = userRef.current?.uid
-      if (!uid) return result.transferredCount
-
-      for (const id of result.updatedDeckIds) {
-        const timer = debounceTimersRef.current.get(id)
-        if (timer) {
-          clearTimeout(timer)
-          debounceTimersRef.current.delete(id)
-        }
-        pendingDecksRef.current.delete(id)
-      }
-
-      setSyncStatus(navigator.onLine ? 'syncing' : 'offline')
-      const batch = writeBatch(db)
-      for (const id of result.updatedDeckIds) {
-        const updatedDeck = result.decks.find((d) => d.id === id)
-        if (updatedDeck) {
-          batch.set(doc(db, 'users', uid, 'decks', id), sanitizeDeck(updatedDeck))
-        }
-      }
-      batch
-        .commit()
-        .then(() => {
-          setSyncStatus(navigator.onLine ? 'synced' : 'offline')
-        })
-        .catch((err) => {
-          setSyncStatus('error')
-          setSyncError(err instanceof Error ? err.message : 'Failed to sync manifest transfer.')
-        })
-
+      syncTouchedDecks(result.decks, result.updatedDeckIds, 'Failed to sync manifest transfer.')
       return result.transferredCount
     },
-    [commitLocalState],
+    [commitLocalState, syncTouchedDecks],
   )
 
   return {
@@ -516,6 +574,9 @@ export function useDecks(user: User | null): UseDecksResult {
     saveDeckDebounced,
     deleteDeck,
     transferCopy,
+    executeTransfers,
+    stowInBinder,
+    stowCutCardsInBinder,
     activateAndCannibalize,
     replaceAllDecks,
     mergeImportedDecks,

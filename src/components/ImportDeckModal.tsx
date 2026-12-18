@@ -1,15 +1,32 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, FilePlus2, Loader2, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  BookMarked,
+  CheckCircle2,
+  Diff,
+  FilePlus2,
+  Loader2,
+  Minus,
+  Plus,
+  X,
+} from 'lucide-react'
+import { computeDeckDiff, type DeckDiffSummary } from '../lib/deckDiff'
 import { parseDecklist } from '../lib/decklistParser'
 import { scryfallClient } from '../lib/scryfall'
-import { findDecksContainingOracleId } from '../lib/sharedCards'
+import { findDecksContainingOracleId, formatUsd } from '../lib/sharedCards'
 import type { Deck, DeckCard, DeckStatus, ParsedDeckLine } from '../types/deck'
+
+type ExistingImportMode = 'diff' | 'merge' | 'replace'
 
 type ImportDeckModalProps = {
   existingDecks: Deck[]
   targetDeck?: Deck | null
   onClose: () => void
-  onCompleteImport: (deck: Deck, sharedDuplicateCount: number) => void
+  onCompleteImport: (
+    deck: Deck,
+    sharedDuplicateCount: number,
+    cutCardsToStow?: DeckCard[],
+  ) => void
 }
 
 const SAMPLE_LIST = `// Commander
@@ -32,15 +49,17 @@ export function ImportDeckModal({
 }: ImportDeckModalProps) {
   const [deckName, setDeckName] = useState(targetDeck?.name ?? '')
   const [status, setStatus] = useState<DeckStatus>(targetDeck?.status ?? 'active')
-  const [replaceExisting, setReplaceExisting] = useState(false)
+  const [existingMode, setExistingMode] = useState<ExistingImportMode>('diff')
+  const [stowCutStaples, setStowCutStaples] = useState(true)
   const [rawText, setRawText] = useState('')
   const [resolving, setResolving] = useState(false)
   const [progress, setProgress] = useState({ completed: 0, total: 0 })
   const [error, setError] = useState<string | null>(null)
   const [unmatchedLines, setUnmatchedLines] = useState<ParsedDeckLine[]>([])
-  const [pendingDeck, setPendingDeck] = useState<{
+  const [pendingImport, setPendingImport] = useState<{
     deck: Deck
     duplicateCount: number
+    diff?: DeckDiffSummary
   } | null>(null)
 
   const parsedLines = useMemo(() => parseDecklist(rawText), [rawText])
@@ -49,10 +68,16 @@ export function ImportDeckModal({
     [parsedLines],
   )
 
+  const stowableCutCards = useMemo(
+    () =>
+      (pendingImport?.diff?.cut ?? []).filter((c) => !c.isBasicLand && c.checkedCount > 0),
+    [pendingImport],
+  )
+
   const handleResolveAndImport = async () => {
     setError(null)
     setUnmatchedLines([])
-    setPendingDeck(null)
+    setPendingImport(null)
 
     if (parsedLines.length === 0) {
       setError('Paste at least one card line to import.')
@@ -77,6 +102,33 @@ export function ImportDeckModal({
       }
 
       const nowIso = new Date().toISOString()
+
+      // Smart Diff Sync mode for existing decks — preserves tallies and shows diff preview!
+      if (targetDeck && existingMode === 'diff') {
+        const diff = computeDeckDiff(targetDeck, resolved)
+        const duplicateOracles = new Set<string>()
+        for (const card of diff.added) {
+          if (card.isBasicLand) continue
+          const matches = findDecksContainingOracleId(existingDecks, card.oracleId, targetDeck.id)
+          if (matches.length > 0) duplicateOracles.add(card.oracleId)
+        }
+
+        const builtDeck: Deck = {
+          ...targetDeck,
+          name: finalName,
+          status,
+          commanderIds: diff.nextCommanderIds,
+          cards: diff.nextCards,
+          listEditedAt: diff.hasChanges ? nowIso : targetDeck.listEditedAt ?? null,
+          updatedAt: nowIso,
+        }
+
+        setUnmatchedLines(unmatched)
+        setPendingImport({ deck: builtDeck, duplicateCount: duplicateOracles.size, diff })
+        setResolving(false)
+        return
+      }
+
       const newCommanderIds: string[] = []
       const newCards: DeckCard[] = resolved.map(({ line, card }) => {
         const id = crypto.randomUUID()
@@ -97,9 +149,8 @@ export function ImportDeckModal({
           setCode: card.setCode,
           collectorNumber: card.collectorNumber,
         }
-        if (card.backImageUri) {
-          deckCard.backImageUri = card.backImageUri
-        }
+        if (card.backImageUri) deckCard.backImageUri = card.backImageUri
+        if (card.priceUsd !== undefined) deckCard.priceUsd = card.priceUsd
         return deckCard
       })
 
@@ -111,7 +162,7 @@ export function ImportDeckModal({
       }
 
       let builtDeck: Deck
-      if (targetDeck && !replaceExisting) {
+      if (targetDeck && existingMode === 'merge') {
         const existingCards = [...targetDeck.cards]
         const existingCommanderIds = [...targetDeck.commanderIds]
 
@@ -122,6 +173,7 @@ export function ImportDeckModal({
             existingCards[matchIdx] = {
               ...cur,
               quantity: cur.quantity + incoming.quantity,
+              ...(incoming.priceUsd !== undefined ? { priceUsd: incoming.priceUsd } : {}),
             }
           } else {
             existingCards.push(incoming)
@@ -137,6 +189,7 @@ export function ImportDeckModal({
           status,
           commanderIds: existingCommanderIds,
           cards: existingCards,
+          listEditedAt: nowIso,
           updatedAt: nowIso,
         }
       } else {
@@ -147,13 +200,14 @@ export function ImportDeckModal({
           commanderIds: newCommanderIds,
           cards: newCards,
           lastStocktakedAt: targetDeck?.lastStocktakedAt ?? null,
+          listEditedAt: nowIso,
           updatedAt: nowIso,
         }
       }
 
       if (unmatched.length > 0) {
         setUnmatchedLines(unmatched)
-        setPendingDeck({ deck: builtDeck, duplicateCount: duplicateOracles.size })
+        setPendingImport({ deck: builtDeck, duplicateCount: duplicateOracles.size })
       } else {
         onCompleteImport(builtDeck, duplicateOracles.size)
         onClose()
@@ -185,11 +239,11 @@ export function ImportDeckModal({
         <div className="flex items-start justify-between gap-4 border-b border-dashed border-[#6B5A48]/50 pb-3">
           <div>
             <h2 className="font-display text-3xl leading-tight text-[#241C14]">
-              {targetDeck ? `Import into ${targetDeck.name}` : 'Import Decklist'}
+              {targetDeck ? `Sync / Import: ${targetDeck.name}` : 'Import Decklist'}
             </h2>
             <p className="mt-0.5 font-serif text-sm text-[#6B5A48]">
               Paste from Moxfield, Archidekt, EDHREC, or MTGO. Resolved in batches of 75 via
-              Scryfall.
+              Scryfall (with USD prices).
             </p>
           </div>
           <button
@@ -203,7 +257,7 @@ export function ImportDeckModal({
         </div>
 
         <div className="mt-4 space-y-4">
-          {!targetDeck && (
+          {!targetDeck ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_140px]">
               <div>
                 <label
@@ -239,18 +293,32 @@ export function ImportDeckModal({
                 </select>
               </div>
             </div>
-          )}
-
-          {targetDeck && (
-            <label className="flex cursor-pointer items-center gap-2 font-typewriter text-xs font-bold text-[#241C14]">
-              <input
-                type="checkbox"
-                checked={replaceExisting}
-                onChange={(e) => setReplaceExisting(e.target.checked)}
-                className="h-4 w-4 accent-[#9B2226]"
-              />
-              Replace existing cards instead of merging
-            </label>
+          ) : (
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {(
+                [
+                  ['diff', 'Smart Diff (Keep Tallies)'],
+                  ['merge', 'Append / Merge'],
+                  ['replace', 'Full Replace (Zero)'],
+                ] as const
+              ).map(([modeKey, label]) => (
+                <button
+                  key={modeKey}
+                  type="button"
+                  onClick={() => {
+                    setExistingMode(modeKey)
+                    setPendingImport(null)
+                  }}
+                  className={`paper-btn rounded-[2px] px-2.5 py-1.5 text-[11px] font-bold ${
+                    existingMode === modeKey
+                      ? 'bg-[#241C14] text-[#F5EEDB] shadow-[1px_2px_0_#9B2226]'
+                      : 'paper-btn-manila text-[#241C14]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
 
           <div>
@@ -274,11 +342,11 @@ export function ImportDeckModal({
             </div>
             <textarea
               id="import-decklist-textarea"
-              rows={9}
+              rows={8}
               value={rawText}
               onChange={(e) => {
                 setRawText(e.target.value)
-                setPendingDeck(null)
+                setPendingImport(null)
                 setUnmatchedLines([])
               }}
               placeholder={`// Commander\n1 Atraxa, Praetors' Voice (2XM) 190\n\n// Deck\n1 Sol Ring (CMM) 410\n1 Rhystic Study\n12 Island`}
@@ -301,7 +369,7 @@ export function ImportDeckModal({
               <div className="flex items-center justify-between font-typewriter text-xs text-[#241C14]">
                 <span className="inline-flex items-center gap-2 font-bold">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9B2226]" />
-                  Resolving printings via Scryfall…
+                  Resolving printings &amp; prices via Scryfall…
                 </span>
                 <span className="font-bold tabular-nums text-[#6B5A48]">
                   {progress.completed} / {progress.total}
@@ -325,6 +393,128 @@ export function ImportDeckModal({
             </div>
           )}
 
+          {/* Smart Diff Preview Slip */}
+          {pendingImport?.diff && (
+            <div
+              id="smart-diff-preview"
+              className="manila-sheet space-y-3 rounded-[2px] border-dashed p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[#6B5A48]/50 pb-2">
+                <span className="inline-flex items-center gap-1.5 font-typewriter text-xs font-bold uppercase text-[#241C14]">
+                  <Diff className="h-4 w-4 text-[#9B2226]" />
+                  Smart Diff Ready · {pendingImport.diff.unchangedCount} Tallies Preserved
+                </span>
+                <span className="font-typewriter text-[11px] font-bold">
+                  <span className="text-[#2D5A27]">+{pendingImport.diff.added.length}</span> /{' '}
+                  <span className="text-[#9B2226]">−{pendingImport.diff.cut.length}</span>
+                </span>
+              </div>
+
+              {!pendingImport.diff.hasChanges ? (
+                <p className="font-serif text-sm italic text-[#6B5A48]">
+                  List matches your current folio identically — prices refreshed and tallies kept
+                  intact.
+                </p>
+              ) : (
+                <div className="grid max-h-48 grid-cols-1 gap-3 overflow-y-auto sm:grid-cols-2">
+                  <div>
+                    <p className="font-typewriter text-[10px] font-bold uppercase text-[#2D5A27]">
+                      + Added to Sleeve ({pendingImport.diff.added.length})
+                    </p>
+                    <ul className="mt-1 space-y-1 font-serif text-xs text-[#241C14]">
+                      {pendingImport.diff.added.map((c) => (
+                        <li key={c.id} className="flex items-center gap-1">
+                          <Plus className="h-3 w-3 shrink-0 text-[#2D5A27]" />
+                          <span className="truncate">
+                            {c.quantity}× {c.name}
+                          </span>
+                          {formatUsd(c.priceUsd) && (
+                            <span className="font-typewriter text-[10px] text-[#6B5A48]">
+                              {formatUsd(c.priceUsd)}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                      {pendingImport.diff.added.length === 0 && (
+                        <li className="italic text-[#6B5A48]">None</li>
+                      )}
+                    </ul>
+                  </div>
+
+                  <div>
+                    <p className="font-typewriter text-[10px] font-bold uppercase text-[#9B2226]">
+                      − Cut to Pull Out ({pendingImport.diff.cut.length})
+                    </p>
+                    <ul className="mt-1 space-y-1 font-serif text-xs text-[#241C14]">
+                      {pendingImport.diff.cut.map((c) => (
+                        <li key={c.id} className="flex items-center gap-1">
+                          <Minus className="h-3 w-3 shrink-0 text-[#9B2226]" />
+                          <span className="truncate">
+                            {c.quantity}× {c.name}
+                          </span>
+                          {c.checkedCount > 0 && (
+                            <span className="font-typewriter text-[10px] text-[#2D5A27]">
+                              (in box)
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                      {pendingImport.diff.cut.length === 0 && (
+                        <li className="italic text-[#6B5A48]">None</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {pendingImport.diff.quantityChanged.length > 0 && (
+                <div className="border-t border-dashed border-[#6B5A48]/40 pt-2">
+                  <p className="font-typewriter text-[10px] font-bold uppercase text-[#6B5A48]">
+                    Quantity Adjusted
+                  </p>
+                  <p className="mt-0.5 font-typewriter text-[11px] text-[#241C14]">
+                    {pendingImport.diff.quantityChanged
+                      .map((q) => `${q.card.name}: ${q.previousQuantity} → ${q.nextQuantity}`)
+                      .join(' · ')}
+                  </p>
+                </div>
+              )}
+
+              {stowableCutCards.length > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 border-t border-dashed border-[#6B5A48]/40 pt-2.5 font-typewriter text-[11px] font-bold text-[#2D5A27]">
+                  <input
+                    type="checkbox"
+                    checked={stowCutStaples}
+                    onChange={(e) => setStowCutStaples(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#2D5A27]"
+                  />
+                  <BookMarked className="h-3.5 w-3.5" />
+                  Stow {stowableCutCards.length} cut physical staple
+                  {stowableCutCards.length === 1 ? '' : 's'} into Staple Binder
+                </label>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  id="apply-smart-diff-btn"
+                  type="button"
+                  onClick={() => {
+                    onCompleteImport(
+                      pendingImport.deck,
+                      pendingImport.duplicateCount,
+                      stowCutStaples ? stowableCutCards : undefined,
+                    )
+                    onClose()
+                  }}
+                  className="paper-btn paper-btn-botanical inline-flex items-center gap-1.5 rounded-[2px] px-4 py-2 text-xs font-bold"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Apply Diff &amp; Keep Tallies
+                </button>
+              </div>
+            </div>
+          )}
+
           {unmatchedLines.length > 0 && (
             <div className="rounded-[2px] border border-dashed border-[#9B2226] bg-[#DFCFAF] p-3.5 text-xs">
               <div className="flex items-center gap-2 font-typewriter font-bold text-[#9B2226]">
@@ -337,18 +527,18 @@ export function ImportDeckModal({
                   <li key={i}>• {u.rawLine}</li>
                 ))}
               </ul>
-              {pendingDeck && (
+              {pendingImport && !pendingImport.diff && (
                 <div className="mt-3 flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      onCompleteImport(pendingDeck.deck, pendingDeck.duplicateCount)
+                      onCompleteImport(pendingImport.deck, pendingImport.duplicateCount)
                       onClose()
                     }}
                     className="paper-btn paper-btn-crimson inline-flex items-center gap-1.5 rounded-[2px] px-3.5 py-2 text-xs font-bold"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Import {pendingDeck.deck.cards.length} Matched Cards Anyway
+                    Import {pendingImport.deck.cards.length} Matched Cards Anyway
                   </button>
                 </div>
               )}
@@ -376,7 +566,11 @@ export function ImportDeckModal({
               ) : (
                 <FilePlus2 className="h-3.5 w-3.5" />
               )}
-              {resolving ? 'Resolving…' : `Import ${totalCardCount || ''} Cards`}
+              {resolving
+                ? 'Resolving…'
+                : targetDeck && existingMode === 'diff'
+                  ? `Preview Smart Diff (${totalCardCount || 0})`
+                  : `Import ${totalCardCount || ''} Cards`}
             </button>
           </div>
         </div>
