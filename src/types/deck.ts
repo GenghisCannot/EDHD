@@ -56,6 +56,32 @@ export type Deck = {
   isBinder?: boolean // marks the virtual Staple Binder unassigned pool
 }
 
+export type RelatedTokenRef = {
+  id: string
+  name: string
+  typeLine: string
+}
+
+export type ResolvedTokenCard = {
+  scryfallId: string
+  oracleId: string
+  name: string
+  typeLine: string
+  imageUri: string
+  backImageUri?: string
+  power?: string
+  toughness?: string
+  colors: string[]
+  oracleText?: string
+  setCode: string
+  collectorNumber: string
+}
+
+export type DeckTokenEntry = {
+  token: ResolvedTokenCard
+  createdBy: string[]
+}
+
 export type NormalizedScryfallCard = {
   oracleId: string
   scryfallId: string
@@ -69,6 +95,7 @@ export type NormalizedScryfallCard = {
   collectorNumber: string
   setName?: string
   priceUsd?: number
+  tokens?: RelatedTokenRef[]
 }
 
 export type ParsedDeckLine = {

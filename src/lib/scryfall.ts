@@ -1,11 +1,19 @@
 import { classifyPrimaryType, isBasicLandTypeLine } from './cardClassifier'
 import { CACHE_TTL_MS, getCachedValue, setCachedValue } from './localCache'
-import type { NormalizedScryfallCard, ParsedDeckLine } from '../types/deck'
+import type {
+  DeckTokenEntry,
+  NormalizedScryfallCard,
+  ParsedDeckLine,
+  RelatedTokenRef,
+  ResolvedTokenCard,
+} from '../types/deck'
 
 export const SCRYFALL_API_BASE = 'https://api.scryfall.com'
 export const SCRYFALL_ACCEPT_HEADER = 'application/json;q=0.9,*/*;q=0.8'
 export const SCRYFALL_MIN_SPACING_MS = 500 // max 2 requests / second
 export const SCRYFALL_COLLECTION_BATCH_SIZE = 75
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type ScryfallImageUris = {
   small?: string
@@ -18,7 +26,20 @@ type ScryfallImageUris = {
 type ScryfallCardFace = {
   name?: string
   type_line?: string
+  oracle_text?: string
+  power?: string
+  toughness?: string
+  colors?: string[]
   image_uris?: ScryfallImageUris
+}
+
+export type ScryfallRelatedPart = {
+  object?: string
+  id: string
+  component: string
+  name: string
+  type_line?: string
+  uri?: string
 }
 
 export type RawScryfallCard = {
@@ -26,8 +47,13 @@ export type RawScryfallCard = {
   oracle_id?: string
   name: string
   type_line?: string
+  oracle_text?: string
+  power?: string
+  toughness?: string
+  colors?: string[]
   image_uris?: ScryfallImageUris
   card_faces?: ScryfallCardFace[]
+  all_parts?: ScryfallRelatedPart[]
   set: string
   set_name?: string
   collector_number: string
@@ -39,6 +65,7 @@ export type RawScryfallCard = {
 }
 
 type ScryfallCollectionIdentifier =
+  | { id: string }
   | { set: string; collector_number: string }
   | { name: string; set?: string }
 
@@ -82,6 +109,72 @@ function parseScryfallPriceUsd(prices?: RawScryfallCard['prices']): number | und
   return Math.round(num * 100) / 100
 }
 
+export function extractTokenRefs(raw: RawScryfallCard): RelatedTokenRef[] {
+  if (!Array.isArray(raw.all_parts) || raw.all_parts.length === 0) {
+    return []
+  }
+
+  const seenIds = new Set<string>()
+  const refs: RelatedTokenRef[] = []
+  for (const part of raw.all_parts) {
+    if (!part || part.component !== 'token' || !part.id || !part.name) continue
+    if (seenIds.has(part.id)) continue
+    seenIds.add(part.id)
+    refs.push({
+      id: part.id,
+      name: part.name,
+      typeLine: part.type_line ?? 'Token',
+    })
+  }
+  return refs
+}
+
+export function normalizeScryfallToken(raw: RawScryfallCard): ResolvedTokenCard {
+  const frontFace = raw.card_faces?.[0]
+  const backFace = raw.card_faces?.[1]
+  const frontUris = raw.image_uris ?? frontFace?.image_uris
+  const backUris = !raw.image_uris ? backFace?.image_uris : undefined
+
+  const typeLine =
+    raw.type_line ??
+    raw.card_faces
+      ?.map((f) => f.type_line)
+      .filter(Boolean)
+      .join(' // ') ??
+    'Token'
+
+  const oracleText =
+    raw.oracle_text ??
+    raw.card_faces
+      ?.map((f) => f.oracle_text)
+      .filter(Boolean)
+      .join('\n—\n')
+
+  const power = raw.power ?? frontFace?.power
+  const toughness = raw.toughness ?? frontFace?.toughness
+  const colors = raw.colors ?? frontFace?.colors ?? []
+  const imageUri = pickBestImage(frontUris) ?? ''
+  const backImageUri = pickBestImage(backUris)
+
+  const token: ResolvedTokenCard = {
+    scryfallId: raw.id,
+    oracleId: raw.oracle_id ?? `${raw.name.toLowerCase()}::${typeLine.toLowerCase()}`,
+    name: raw.name,
+    typeLine,
+    imageUri,
+    colors,
+    setCode: raw.set.toLowerCase(),
+    collectorNumber: raw.collector_number,
+  }
+
+  if (backImageUri) token.backImageUri = backImageUri
+  if (power !== undefined) token.power = power
+  if (toughness !== undefined) token.toughness = toughness
+  if (oracleText) token.oracleText = oracleText
+
+  return token
+}
+
 export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallCard {
   const frontUris = raw.image_uris ?? raw.card_faces?.[0]?.image_uris
   const backUris = !raw.image_uris ? raw.card_faces?.[1]?.image_uris : undefined
@@ -98,6 +191,7 @@ export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallC
   const imageUri = pickBestImage(frontUris) ?? ''
   const backImageUri = pickBestImage(backUris)
   const priceUsd = parseScryfallPriceUsd(raw.prices)
+  const tokens = extractTokenRefs(raw)
 
   const normalized: NormalizedScryfallCard = {
     oracleId,
@@ -109,6 +203,7 @@ export function normalizeScryfallCard(raw: RawScryfallCard): NormalizedScryfallC
     imageUri,
     setCode: raw.set.toLowerCase(),
     collectorNumber: raw.collector_number,
+    tokens,
   }
 
   if (backImageUri) {
@@ -221,6 +316,10 @@ export class ScryfallClient {
       if (frontName) {
         writes.push(this.cache.set(`name:${normalizeNameKey(frontName)}`, card))
       }
+    }
+
+    if (card.tokens !== undefined) {
+      writes.push(this.cache.set(`cardtokens:${card.scryfallId}`, card.tokens))
     }
 
     if (extraKey) {
@@ -397,6 +496,191 @@ export class ScryfallClient {
     }
 
     return { resolved, unmatched }
+  }
+
+  /**
+   * Resolves all unique tokens created by cards in a deck (informational only).
+   * Uses 24h local cache first and batches uncached lookups via POST /cards/collection (max 75).
+   * Deduplicates identical tokens across printings by Scryfall oracle_id.
+   */
+  async resolveDeckTokens(
+    cards: Array<{ scryfallId: string; name: string; isBasicLand?: boolean }>,
+  ): Promise<DeckTokenEntry[]> {
+    // 1. Deduplicate non-basic deck cards
+    type SourceCard = {
+      cacheKey: string
+      scryfallId: string
+      name: string
+      isUuid: boolean
+    }
+    const uniqueCards = new Map<string, SourceCard>()
+    for (const card of cards) {
+      if (card.isBasicLand) continue
+      const isUuid = UUID_REGEX.test(card.scryfallId)
+      const cacheKey = isUuid
+        ? `cardtokens:${card.scryfallId}`
+        : `cardtokens:name:${normalizeNameKey(card.name)}`
+      if (!uniqueCards.has(cacheKey)) {
+        uniqueCards.set(cacheKey, {
+          cacheKey,
+          scryfallId: card.scryfallId,
+          name: card.name,
+          isUuid,
+        })
+      }
+    }
+
+    if (uniqueCards.size === 0) return []
+
+    // 2. Check 24h cache for each card's related token refs
+    const refsByCard = new Map<string, RelatedTokenRef[]>()
+    const pendingCards: SourceCard[] = []
+
+    for (const source of uniqueCards.values()) {
+      const cached = await this.cache.get<RelatedTokenRef[]>(source.cacheKey, this.cacheTtlMs)
+      if (cached !== null) {
+        refsByCard.set(source.cacheKey, cached)
+      } else {
+        pendingCards.push(source)
+      }
+    }
+
+    // 3. Batch-fetch uncached cards via POST /cards/collection (chunks of 75)
+    for (let offset = 0; offset < pendingCards.length; offset += SCRYFALL_COLLECTION_BATCH_SIZE) {
+      const chunk = pendingCards.slice(offset, offset + SCRYFALL_COLLECTION_BATCH_SIZE)
+      const identifiers: ScryfallCollectionIdentifier[] = chunk.map((source) =>
+        source.isUuid ? { id: source.scryfallId } : { name: source.name },
+      )
+
+      const response = await this.requestJson<{
+        data?: RawScryfallCard[]
+      }>(`${SCRYFALL_API_BASE}/cards/collection`, {
+        method: 'POST',
+        body: JSON.stringify({ identifiers }),
+      })
+
+      const byId = new Map<string, RawScryfallCard>()
+      const byName = new Map<string, RawScryfallCard>()
+      for (const raw of response?.data ?? []) {
+        byId.set(raw.id, raw)
+        byName.set(normalizeNameKey(raw.name), raw)
+        if (raw.name.includes(' // ')) {
+          const front = raw.name.split(' // ')[0]
+          if (front) byName.set(normalizeNameKey(front), raw)
+        }
+      }
+
+      for (const source of chunk) {
+        const matched =
+          (source.isUuid ? byId.get(source.scryfallId) : undefined) ??
+          byName.get(normalizeNameKey(source.name)) ??
+          (source.name.includes(' // ')
+            ? byName.get(normalizeNameKey(source.name.split(' // ')[0] ?? ''))
+            : undefined)
+
+        const tokenRefs = matched ? extractTokenRefs(matched) : []
+        refsByCard.set(source.cacheKey, tokenRefs)
+        await this.cache.set(source.cacheKey, tokenRefs)
+      }
+    }
+
+    // 4. Collect unique token Scryfall IDs and map tokenId -> creator card names
+    const creatorsByTokenId = new Map<string, Set<string>>()
+    const fallbackRefByTokenId = new Map<string, RelatedTokenRef>()
+
+    for (const source of uniqueCards.values()) {
+      const refs = refsByCard.get(source.cacheKey) ?? []
+      for (const ref of refs) {
+        fallbackRefByTokenId.set(ref.id, ref)
+        const set = creatorsByTokenId.get(ref.id) ?? new Set<string>()
+        set.add(source.name)
+        creatorsByTokenId.set(ref.id, set)
+      }
+    }
+
+    const allTokenIds = Array.from(creatorsByTokenId.keys())
+    if (allTokenIds.length === 0) return []
+
+    // 5. Resolve full token details (artwork, oracle_id, P/T, oracle text) with 24h cache
+    const resolvedByTokenId = new Map<string, ResolvedTokenCard>()
+    const pendingTokenIds: string[] = []
+
+    for (const tokenId of allTokenIds) {
+      const cached = await this.cache.get<ResolvedTokenCard>(
+        `tokeninfo:${tokenId}`,
+        this.cacheTtlMs,
+      )
+      if (cached) {
+        resolvedByTokenId.set(tokenId, cached)
+      } else if (UUID_REGEX.test(tokenId)) {
+        pendingTokenIds.push(tokenId)
+      }
+    }
+
+    for (let offset = 0; offset < pendingTokenIds.length; offset += SCRYFALL_COLLECTION_BATCH_SIZE) {
+      const chunk = pendingTokenIds.slice(offset, offset + SCRYFALL_COLLECTION_BATCH_SIZE)
+      const response = await this.requestJson<{
+        data?: RawScryfallCard[]
+      }>(`${SCRYFALL_API_BASE}/cards/collection`, {
+        method: 'POST',
+        body: JSON.stringify({ identifiers: chunk.map((id) => ({ id })) }),
+      })
+
+      for (const raw of response?.data ?? []) {
+        const token = normalizeScryfallToken(raw)
+        resolvedByTokenId.set(raw.id, token)
+        await this.cache.set(`tokeninfo:${raw.id}`, token)
+      }
+    }
+
+    // 6. Deduplicate identical tokens across sets by oracleId and merge creator lists
+    const groupedByOracle = new Map<string, { token: ResolvedTokenCard; creators: Set<string> }>()
+
+    for (const tokenId of allTokenIds) {
+      const creators = creatorsByTokenId.get(tokenId) ?? new Set<string>()
+      const fallback = fallbackRefByTokenId.get(tokenId)
+      const token: ResolvedTokenCard = resolvedByTokenId.get(tokenId) ?? {
+        scryfallId: tokenId,
+        oracleId: `${(fallback?.name ?? tokenId).toLowerCase()}::${(fallback?.typeLine ?? 'Token').toLowerCase()}`,
+        name: fallback?.name ?? 'Token',
+        typeLine: fallback?.typeLine ?? 'Token',
+        imageUri: '',
+        colors: [],
+        setCode: '',
+        collectorNumber: '',
+      }
+
+      const existing = groupedByOracle.get(token.oracleId)
+      if (existing) {
+        // Prefer an entry that has artwork if the first one lacked it
+        if (!existing.token.imageUri && token.imageUri) {
+          existing.token = token
+        }
+        for (const creator of creators) {
+          existing.creators.add(creator)
+        }
+      } else {
+        groupedByOracle.set(token.oracleId, {
+          token,
+          creators: new Set(creators),
+        })
+      }
+    }
+
+    return Array.from(groupedByOracle.values())
+      .map(({ token, creators }) => ({
+        token,
+        createdBy: Array.from(creators).sort((a, b) => a.localeCompare(b)),
+      }))
+      .sort((a, b) => {
+        const byName = a.token.name.localeCompare(b.token.name)
+        if (byName !== 0) return byName
+        const ptA = a.token.power && a.token.toughness ? `${a.token.power}/${a.token.toughness}` : ''
+        const ptB = b.token.power && b.token.toughness ? `${b.token.power}/${b.token.toughness}` : ''
+        const byPt = ptA.localeCompare(ptB)
+        if (byPt !== 0) return byPt
+        return a.token.typeLine.localeCompare(b.token.typeLine)
+      })
   }
 }
 

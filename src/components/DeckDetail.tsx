@@ -22,6 +22,7 @@ import {
 import type { Deck, DeckCard, NormalizedScryfallCard } from '../types/deck'
 import { CardListView } from './CardListView'
 import { CardPreviewModal } from './CardPreviewModal'
+import { DeckTokensSection } from './DeckTokensSection'
 import { StocktakeTriageModal } from './StocktakeTriageModal'
 import { StocktakeView } from './StocktakeView'
 import type { ToastAction } from './UndoToast'
@@ -773,6 +774,11 @@ export function DeckDetail({
           onAddCard={(card) => handleAddCardInternal(card, false)}
           onSelectCard={(card) => setSelectedCardId(card.id)}
         />
+      )}
+
+      {/* Informational Tokens Reference at the very bottom of created decks (not stocktaked) */}
+      {!deck.isBinder && deck.cards.length > 0 && (
+        <DeckTokensSection deckName={deck.name} cards={deck.cards} />
       )}
 
       {/* End-of-Stocktake Missing Cards Triage Slip */}
